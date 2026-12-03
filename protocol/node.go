@@ -19,7 +19,6 @@ type Config struct {
 	ProbeTimeout       time.Duration
 	SuspicionTimeout   time.Duration
 	IndirectProbeCount int
-	// λ: an update is sent ⌈λ·ln(n)⌉ times, n = non-Dead members.
 	RetransmitMultiplier int
 	MaxUpdatesPerMessage int
 }
@@ -29,19 +28,16 @@ type OutputKind uint8
 const (
 	Send OutputKind = iota
 	SetTimer
-	Changed // a member's entry changed in this node's view
+	Changed 
 )
 
 // environment effect.
 type Output struct {
 	Kind  OutputKind
-	// Send
 	To    NodeID
 	Msg   Message
-	// Set Timer
 	After time.Duration
 	Timer Timer
-	// Changed
 	Change Change
 }
 
@@ -114,10 +110,10 @@ func (n *Node) Members() []Member {
 	return out
 }
 
-// start probing with the initial view.
+// start probing with initial view.
 func (n *Node) Start() []Output { return n.piggyback(n.startProbing()) }
 
-// join existing group through contact.
+// join existing group
 func (n *Node) Join(contact NodeID) []Output { return nil }
 
 func (n *Node) Receive(from NodeID, m Message) []Output {
