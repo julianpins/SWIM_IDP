@@ -32,6 +32,9 @@ report/**/*.toc
 report/**/*.synctex.gz
 report/build/
 
+# Paper PDFs (copyrighted; link them in docs/references/ instead)
+docs/references/pdf/
+
 # Office lock files
 ~$*
 

@@ -44,4 +44,4 @@ Findings: per-member overhead stays roughly constant as N grows, and median diss
 - Storage-specific recovery, and how SWIM interacts with SeaweedFS heartbeats.
 - Restart and identity semantics beyond incarnation numbers.
 
-Later extension: Lifeguard (*SWIM-ing with the Lifeguards*), which deals with false positives caused by local overload. Keep it separate from the baseline.
+Later extension: Lifeguard ([notes](../references/lifeguard-2018.md)), which deals with false positives caused by local overload. Keep it separate from the baseline.
