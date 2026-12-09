@@ -63,7 +63,7 @@ Keep an ordered member list and traverse it sequentially. Insert new members at 
 
 ## Availability Zones
 
-AZ is metadata only. Expose it to the simulator and the evaluation code. The baseline must not change probe selection, precedence, dissemination or suspicion based on AZ. AZ-aware behavior is a separate experimental extension.
+AZ is metadata only. Expose it to the simulator and the evaluation code. The baseline must not change probe selection, precedence, dissemination or suspicion based on AZ. AZ-aware behavior is a separate experimental extension. Candidate extensions are collected in `extensions.md`.
 
 ## Invariants
 
