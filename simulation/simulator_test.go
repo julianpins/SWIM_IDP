@@ -273,3 +273,40 @@ func TestCrashChangesInTrace(t *testing.T) {
 		}
 	}
 }
+
+// loss 1 drops every message sent afterwards; an invalid probability is an error.
+func TestSetLoss(t *testing.T) {
+	s := testSim(t, 1)
+	if err := s.Schedule(2*time.Second, Fault{Kind: SetLoss, Loss: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Run(10 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range s.Trace() {
+		if e := entry.Event; e.Kind == Deliver && e.Sent >= 2*time.Second {
+			t.Fatalf("message sent at %v delivered despite loss 1", e.Sent)
+		}
+	}
+
+	s = testSim(t, 1)
+	if err := s.Schedule(time.Second, Fault{Kind: SetLoss, Loss: 1.5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Run(2 * time.Second); err == nil {
+		t.Error("loss 1.5 accepted")
+	}
+}
+
+func TestCrashed(t *testing.T) {
+	s := testSim(t, 1)
+	if err := s.Schedule(time.Second, Fault{Kind: Crash, Node: "c"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Run(2 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Crashed("c") || s.Crashed("a") || s.Crashed("unknown") {
+		t.Errorf("Crashed: c=%v a=%v unknown=%v, want true false false", s.Crashed("c"), s.Crashed("a"), s.Crashed("unknown"))
+	}
+}

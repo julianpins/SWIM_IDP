@@ -98,6 +98,8 @@ func faultDetail(f Fault) string {
 		return fmt.Sprintf("%s %s", f.Kind, f.Node)
 	case Partition:
 		return fmt.Sprintf("%s %v", f.Kind, f.Groups)
+	case SetLoss:
+		return fmt.Sprintf("%s %v", f.Kind, f.Loss)
 	}
 	return f.Kind.String()
 }

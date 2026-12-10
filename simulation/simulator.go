@@ -3,6 +3,7 @@ package simulation
 import (
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"time"
 
 	"github.com/julianpins/SWIM_IDP/protocol"
@@ -25,15 +26,19 @@ const (
 type simNode struct {
 	id      protocol.NodeID
 	node    *protocol.Node
-	crashed bool
+	crashed bool // crashed, or stopped after Rejoin
+	joiner  bool // boots with Join instead of Start
 }
 
 type Simulator struct {
-	sched *scheduler
-	net   *network
-	nodes []simNode
-	index map[protocol.NodeID]int
-	trace Trace
+	config   Config
+	seed     uint64
+	sched    *scheduler
+	net      *network
+	nodes    []simNode
+	index    map[protocol.NodeID]int
+	restarts map[protocol.NodeID]int // per base ID
+	trace    Trace
 }
 
 // every node starts with the full member list at a random offset in [0, ProtocolPeriod).
@@ -46,7 +51,8 @@ func New(config Config, seed uint64) (*Simulator, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Simulator{sched: sched, net: net, index: make(map[protocol.NodeID]int)}
+	s := &Simulator{config: config, seed: seed, sched: sched, net: net,
+		index: make(map[protocol.NodeID]int), restarts: make(map[protocol.NodeID]int)}
 
 	offsets := rand.New(rand.NewPCG(seed, streamSimulator))
 	for i, id := range config.Nodes {
@@ -98,7 +104,11 @@ func (s *Simulator) Step() (bool, error) {
 	case Expire:
 		out = n.node.Fire(e.Timer)
 	case Boot:
-		out = n.node.Start()
+		if n.joiner {
+			out = n.node.Join(s.contacts())
+		} else {
+			out = n.node.Start()
+		}
 	}
 	return true, s.apply(i, out)
 }
@@ -122,6 +132,30 @@ func (s *Simulator) Now() time.Duration { return s.sched.now }
 
 func (s *Simulator) Trace() Trace { return s.trace }
 
+// node IDs in configuration order.
+func (s *Simulator) Nodes() []protocol.NodeID {
+	ids := make([]protocol.NodeID, len(s.nodes))
+	for i, n := range s.nodes {
+		ids[i] = n.id
+	}
+	return ids
+}
+
+// a copy of the node's view; nil for an unknown ID.
+func (s *Simulator) View(id protocol.NodeID) []protocol.Member {
+	i, ok := s.index[id]
+	if !ok {
+		return nil
+	}
+	return s.nodes[i].node.Members()
+}
+
+// whether the node has crashed; false for an unknown ID.
+func (s *Simulator) Crashed(id protocol.NodeID) bool {
+	i, ok := s.index[id]
+	return ok && s.nodes[i].crashed
+}
+
 // turns a node's outputs into events, in order; changes go to the current trace entry.
 func (s *Simulator) apply(i int, out []protocol.Output) error {
 	from := s.nodes[i].id
@@ -140,6 +174,12 @@ func (s *Simulator) apply(i int, out []protocol.Output) error {
 			e = Event{At: s.sched.now + delay, Kind: Deliver, Node: o.To, From: from, Msg: o.Msg, Sent: s.sched.now}
 		case protocol.SetTimer:
 			e = Event{At: s.sched.now + o.After, Kind: Expire, Node: from, Timer: o.Timer}
+		case protocol.Rejoin:
+			s.nodes[i].crashed = true
+			if err := s.spawn(from); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := s.sched.push(e); err != nil {
 			return err
@@ -148,18 +188,65 @@ func (s *Simulator) apply(i int, out []protocol.Output) error {
 	return nil
 }
 
+// starts a new process for id's base ID as <base>#<k>.
+func (s *Simulator) spawn(id protocol.NodeID) error {
+	base, _, _ := strings.Cut(string(id), "#")
+	s.restarts[protocol.NodeID(base)]++
+	newID := protocol.NodeID(fmt.Sprintf("%s#%d", base, s.restarts[protocol.NodeID(base)]))
+	random := rand.New(rand.NewPCG(s.seed, streamNodes+uint64(len(s.nodes))))
+	node, err := protocol.New(newID, s.config.Protocol, random, nil)
+	if err != nil {
+		return err
+	}
+	s.index[newID] = len(s.nodes)
+	s.nodes = append(s.nodes, simNode{id: newID, node: node, joiner: true})
+	return s.sched.push(Event{At: s.sched.now, Kind: Boot, Node: newID})
+}
+
+// contacts are addresses: each configured node resolves to its latest process.
+func (s *Simulator) contacts() []protocol.NodeID {
+	ids := make([]protocol.NodeID, len(s.config.Nodes))
+	for i, id := range s.config.Nodes {
+		j, _ := s.current(id)
+		ids[i] = s.nodes[j].id
+	}
+	return ids
+}
+
+// the latest process of id's base ID: faults address processes, which may have rejoined under a new ID.
+func (s *Simulator) current(id protocol.NodeID) (int, bool) {
+	base, _, _ := strings.Cut(string(id), "#")
+	if k := s.restarts[protocol.NodeID(base)]; k > 0 {
+		base = fmt.Sprintf("%s#%d", base, k)
+	}
+	i, ok := s.index[protocol.NodeID(base)]
+	return i, ok
+}
+
 func (s *Simulator) applyFault(f Fault) error {
 	switch f.Kind {
 	case Crash:
-		i, ok := s.index[f.Node]
+		i, ok := s.current(f.Node)
 		if !ok {
 			return fmt.Errorf("crash: unknown node %q", f.Node)
 		}
 		s.nodes[i].crashed = true
+	case Restart:
+		i, ok := s.current(f.Node)
+		if !ok {
+			return fmt.Errorf("restart: unknown node %q", f.Node)
+		}
+		s.nodes[i].crashed = true
+		return s.spawn(f.Node)
 	case Partition:
 		s.net.partition(f.Groups)
 	case HealPartition:
 		s.net.heal()
+	case SetLoss:
+		if f.Loss < 0 || f.Loss > 1 {
+			return fmt.Errorf("set loss: probability must be in [0, 1], got %v", f.Loss)
+		}
+		s.net.config.LossProbability = f.Loss // route draws the same numbers whatever the probability
 	default:
 		return fmt.Errorf("fault kind %d not implemented", f.Kind)
 	}
