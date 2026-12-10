@@ -170,15 +170,31 @@ Known limitations of the baseline, found by the sweep:
   - The notices add at most two updates beyond `MaxUpdatesPerMessage`.
   - A node still joining sends no notices: its view is gossip it overheard before joining, and a Dead notice based on it can make a live contact stop.
 
+## Runtime
+
+- **Wire format (`runtime/wire`, version 1).** A custom binary encoding: version byte, sender ID, kind, probe, target, then the updates (ID, state, incarnation). Integers are unsigned varints in their shortest form, so every packet has exactly one encoding. IDs are at most 255 bytes.
+  - The sender ID travels in the packet, because a UDP source address is not a member ID.
+  - Decoding validates every field and rejects trailing bytes. A malformed packet is dropped, never passed to the protocol. Fuzzed: every accepted packet re-encodes to the same bytes.
+  - Why not JSON, gob, protobuf or msgpack: JSON is 3–4× larger, gob is Go-only and stream-oriented, protobuf needs code generation, msgpack is an external dependency. A hand-written format has explicit limits and no dependencies.
+- **Datagram size.** At most 1400 bytes per UDP packet, which fits a common 1500-byte MTU. A larger message goes over TCP: in practice a JoinAck with the full view, or a message whose `MaxUpdatesPerMessage` updates plus notices have long IDs (`wire.MaxUpdateSize` bounds one update). The runtime counts such messages, so experiments can choose `MaxUpdatesPerMessage` to avoid them. The protocol does not see the difference.
+- **Event loop (`runtime/node`).** One goroutine owns the protocol state and handles received packets, due timers, API requests (`Leave`, `Members`, `Stats`) and cancellation. Timers sit in a min-heap ordered by deadline, FIFO on ties as in the simulator; none is cancelled, because the protocol ignores stale timers. View changes go to an `OnEvent` callback with a wall-clock timestamp.
+  - Packets that do not decode, claim our own ID or carry an ID without an address are dropped and counted (`Stats`), never passed to the protocol. A failed send counts like a lost packet.
+  - The initial group (the simulator's full member list) starts at generation 0 and needs no join. A node outside it joins through its contacts, or starts a new group without any. After `Rejoin`, the node continues at the same address with the next generation and joins through its contacts, or through the initial group if it has none.
+- **Authentication** is deferred (see Open decisions).
+- **Node IDs carry the address.** A runtime ID is `host:port#generation`, e.g. `10.0.0.5:7946#1733840000123`. The runtime parses the address out of the ID, so every member learned through gossip is reachable without a lookup table, and the protocol stays unaware of addresses.
+  - `host:port` is the address the node advertises, which may differ from the one it binds (NAT, containers). The host may be a DNS name.
+  - The generation distinguishes processes at the same address: a restart takes the process start time in milliseconds, a rejoin the previous generation + 1. This is the simulator's `<base>#<k>` with the address as the base.
+  - A contact is given as a plain `host:port`. A JoinReq goes to whatever process runs there, as in the simulator.
+  - Alternatives: an address book in the environment works only for static clusters (a host missing from a node's book stays unreachable there), and with DNS names it is a special case of this scheme. Gossiping the address in updates (memberlist, Serf) supports fully dynamic membership but puts network addressing into the protocol's updates; it can be added later behind the runtime's address resolution.
+
 ## Open decisions
 
 Document and justify each of these before or during implementation:
 - default period and timeout
 - indirect probe count
 - suspicion timeout formula
-- values for `RetransmitMultiplier` and `MaxUpdatesPerMessage`; maximum message size in bytes
-- serialization format
+- values for `RetransmitMultiplier` and `MaxUpdatesPerMessage`
 - membership scope across AZs
-- **Message authentication.** The baseline trusts every received message: any sender can piggyback Alive or Dead about anyone. Admission control belongs in `runtime/` (e.g. an HMAC with a group key), not in the protocol.
+- **Message authentication.** The baseline trusts every received message: any sender can piggyback Alive or Dead about anyone. Admission control belongs in `runtime/` (e.g. an HMAC with a group key), not in the protocol. Deferred until the runtime works.
 
 Never introduce behavior that neither the paper nor this document specifies without saying so.
