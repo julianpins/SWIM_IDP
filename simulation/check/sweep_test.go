@@ -27,6 +27,7 @@ const (
 	sweepMaxPartitions = 2
 	sweepMaxPartition  = 3 * time.Second // below SuspicionTimeout: baseline SWIM does not heal longer partitions
 	sweepMaxLossBursts = 2
+	sweepMaxDupBursts  = 2
 	sweepBaseLoss      = 0.05
 )
 
@@ -55,7 +56,8 @@ type timedFault struct {
 	fault simulation.Fault
 }
 
-// crashes (half of them restarted), partitions into two groups and loss bursts in phase 1; heal and loss 0 when phase 2 starts.
+// crashes (half of them restarted), partitions into two groups, loss and duplication bursts in phase 1;
+// heal, loss 0 and duplication 0 when phase 2 starts.
 func faultPlan(seed uint64, nodes []protocol.NodeID) []timedFault {
 	random := rand.New(rand.NewPCG(seed, streamSweepFaults))
 	start := func() time.Duration { return time.Duration(random.Int64N(int64(sweepStable))) }
@@ -91,9 +93,17 @@ func faultPlan(seed uint64, nodes []protocol.NodeID) []timedFault {
 			timedFault{from, simulation.Fault{Kind: simulation.SetLoss, Loss: loss}},
 			timedFault{until(from, 5), simulation.Fault{Kind: simulation.SetLoss, Loss: sweepBaseLoss}})
 	}
+	for range random.IntN(sweepMaxDupBursts + 1) {
+		from := start()
+		duplicate := 0.1 + 0.4*random.Float64()
+		plan = append(plan,
+			timedFault{from, simulation.Fault{Kind: simulation.SetDuplicate, Duplicate: duplicate}},
+			timedFault{until(from, 5), simulation.Fault{Kind: simulation.SetDuplicate, Duplicate: 0}})
+	}
 	return append(plan,
 		timedFault{sweepStable, simulation.Fault{Kind: simulation.HealPartition}},
-		timedFault{sweepStable, simulation.Fault{Kind: simulation.SetLoss, Loss: 0}})
+		timedFault{sweepStable, simulation.Fault{Kind: simulation.SetLoss, Loss: 0}},
+		timedFault{sweepStable, simulation.Fault{Kind: simulation.SetDuplicate, Duplicate: 0}})
 }
 
 // safety after every step; L1 and L2 at the first event after sweepStable + B; L3 in the period after that.
@@ -142,7 +152,7 @@ func runSeed(config simulation.Config, seed uint64, plan []timedFault) (trace si
 func describePlan(plan []timedFault) string {
 	parts := make([]string, len(plan))
 	for i, f := range plan {
-		parts[i] = fmt.Sprintf("%v %s %s %v %v", f.at, f.fault.Kind, f.fault.Node, f.fault.Groups, f.fault.Loss)
+		parts[i] = fmt.Sprintf("%v %s %s %v %v %v", f.at, f.fault.Kind, f.fault.Node, f.fault.Groups, f.fault.Loss, f.fault.Duplicate)
 	}
 	return strings.Join(parts, "\n")
 }

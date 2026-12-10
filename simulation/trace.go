@@ -100,6 +100,8 @@ func faultDetail(f Fault) string {
 		return fmt.Sprintf("%s %v", f.Kind, f.Groups)
 	case SetLoss:
 		return fmt.Sprintf("%s %v", f.Kind, f.Loss)
+	case SetDuplicate:
+		return fmt.Sprintf("%s %v", f.Kind, f.Duplicate)
 	}
 	return f.Kind.String()
 }

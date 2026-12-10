@@ -167,11 +167,13 @@ func (s *Simulator) apply(i int, out []protocol.Output) error {
 			entry.Changes = append(entry.Changes, o.Change)
 			continue
 		case protocol.Send:
-			delay, ok := s.net.route(from, o.To)
-			if !ok {
-				continue
+			for _, delay := range s.net.route(from, o.To) {
+				e := Event{At: s.sched.now + delay, Kind: Deliver, Node: o.To, From: from, Msg: o.Msg, Sent: s.sched.now}
+				if err := s.sched.push(e); err != nil {
+					return err
+				}
 			}
-			e = Event{At: s.sched.now + delay, Kind: Deliver, Node: o.To, From: from, Msg: o.Msg, Sent: s.sched.now}
+			continue
 		case protocol.SetTimer:
 			e = Event{At: s.sched.now + o.After, Kind: Expire, Node: from, Timer: o.Timer}
 		case protocol.Rejoin:
@@ -246,7 +248,12 @@ func (s *Simulator) applyFault(f Fault) error {
 		if f.Loss < 0 || f.Loss > 1 {
 			return fmt.Errorf("set loss: probability must be in [0, 1], got %v", f.Loss)
 		}
-		s.net.config.LossProbability = f.Loss // route draws the same numbers whatever the probability
+		s.net.config.LossProbability = f.Loss
+	case SetDuplicate:
+		if f.Duplicate < 0 || f.Duplicate > 1 {
+			return fmt.Errorf("set duplicate: probability must be in [0, 1], got %v", f.Duplicate)
+		}
+		s.net.config.DuplicateProbability = f.Duplicate
 	default:
 		return fmt.Errorf("fault kind %d not implemented", f.Kind)
 	}

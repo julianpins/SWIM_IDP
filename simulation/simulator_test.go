@@ -310,3 +310,43 @@ func TestCrashed(t *testing.T) {
 		t.Errorf("Crashed: c=%v a=%v unknown=%v, want true false false", s.Crashed("c"), s.Crashed("a"), s.Crashed("unknown"))
 	}
 }
+
+// duplication 1 delivers every message sent afterwards twice; an invalid probability is an error.
+func TestSetDuplicate(t *testing.T) {
+	s := testSim(t, 1)
+	if err := s.Schedule(2*time.Second, Fault{Kind: SetDuplicate, Duplicate: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Run(10 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	type sent struct {
+		from, to protocol.NodeID
+		at       time.Duration
+		kind     protocol.MessageKind
+		probe    uint64
+	}
+	copies := make(map[sent]int)
+	for _, entry := range s.Trace() {
+		if e := entry.Event; e.Kind == Deliver {
+			copies[sent{e.From, e.Node, e.Sent, e.Msg.Kind, e.Msg.Probe}]++
+		}
+	}
+	for m, n := range copies {
+		want := 1
+		if m.at >= 2*time.Second {
+			want = 2
+		}
+		if n != want && m.at < 9*time.Second { // later copies may still be in flight at 10s
+			t.Fatalf("%+v delivered %d times, want %d", m, n, want)
+		}
+	}
+
+	s = testSim(t, 1)
+	if err := s.Schedule(time.Second, Fault{Kind: SetDuplicate, Duplicate: -1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Run(2 * time.Second); err == nil {
+		t.Error("duplication -1 accepted")
+	}
+}

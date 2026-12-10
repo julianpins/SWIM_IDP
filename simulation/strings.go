@@ -34,6 +34,8 @@ func (k FaultKind) String() string {
 		return "HealPartition"
 	case SetLoss:
 		return "SetLoss"
+	case SetDuplicate:
+		return "SetDuplicate"
 	}
 	return fmt.Sprintf("FaultKind(%d)", uint8(k))
 }

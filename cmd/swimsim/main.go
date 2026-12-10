@@ -23,10 +23,10 @@ import (
 
 // Flag defaults; edit here.
 const (
-	defaultNodes = 5
-	defaultSeed  = 1
-	defaultUntil = 30 * time.Second
-	defaultQueue = 4096
+	defaultNodes                = 5
+	defaultSeed                 = 1
+	defaultUntil                = 30 * time.Second
+	defaultQueue                = 4096
 	defaultPeriod               = time.Second
 	defaultProbeTimeout         = 700 * time.Millisecond
 	defaultSuspicionTimeout     = 5 * time.Second
@@ -90,6 +90,7 @@ func run() error {
 	flag.DurationVar(&config.Network.LatencyMin, "latency-min", defaultLatencyMin, "minimum one-way latency")
 	flag.DurationVar(&config.Network.LatencyMax, "latency-max", defaultLatencyMax, "maximum one-way latency")
 	flag.Float64Var(&config.Network.LossProbability, "loss", defaultLoss, "message loss probability")
+	flag.Float64Var(&config.Network.DuplicateProbability, "duplicate", 0, "message duplication probability")
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), "usage: swimsim [flags]\ndefaults are for exploration, not experiments (see evaluation/configs/)")
 		flag.PrintDefaults()

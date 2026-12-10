@@ -85,7 +85,7 @@ is ## Invariants
 
 `simulation/check` runs many seeds with random faults (`TestSweep`). It only reads node views and the trace; the simulator does not depend on it.
 
-Phase 1 injects crashes, partitions into two groups, and loss bursts. Phase 2 starts by healing partitions and setting loss to 0, and adds no faults.
+Phase 1 injects crashes and restarts, partitions into two groups, loss bursts and duplication bursts. A duplicated message arrives a second time with its own delay. Phase 2 starts by healing partitions and setting loss and duplication to 0, and adds no faults.
 
 Safety, after every event:
 - **S1** An entry changes only as the precedence table allows.

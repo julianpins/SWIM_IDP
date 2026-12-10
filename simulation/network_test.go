@@ -2,6 +2,7 @@ package simulation
 
 import (
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
@@ -18,9 +19,10 @@ func testNetwork(t *testing.T, config NetworkConfig, seed uint64) *network {
 }
 
 var testConfig = NetworkConfig{
-	LatencyMin:      5 * time.Millisecond,
-	LatencyMax:      50 * time.Millisecond,
-	LossProbability: 0.1,
+	LatencyMin:           5 * time.Millisecond,
+	LatencyMax:           50 * time.Millisecond,
+	LossProbability:      0.1,
+	DuplicateProbability: 0.1,
 }
 
 func TestNewNetworkRejectsInvalidConfig(t *testing.T) {
@@ -30,6 +32,8 @@ func TestNewNetworkRejectsInvalidConfig(t *testing.T) {
 		"max below min":  {LatencyMin: 10, LatencyMax: 5},
 		"negative loss":  {LossProbability: -0.1},
 		"loss above one": {LossProbability: 1.1},
+		"negative dup":   {DuplicateProbability: -0.1},
+		"dup above one":  {DuplicateProbability: 1.1},
 	}
 	for name, config := range invalid {
 		if _, err := newNetwork(config, random); err == nil {
@@ -44,12 +48,12 @@ func TestNewNetworkRejectsInvalidConfig(t *testing.T) {
 func TestRouteDelayWithinBounds(t *testing.T) {
 	n := testNetwork(t, NetworkConfig{LatencyMin: 5, LatencyMax: 50}, 1)
 	for i := 0; i < 10_000; i++ {
-		delay, ok := n.route("a", "b")
-		if !ok {
-			t.Fatal("message lost with LossProbability 0")
+		delays := n.route("a", "b")
+		if len(delays) != 1 {
+			t.Fatalf("%d copies with loss and duplication 0, want 1", len(delays))
 		}
-		if delay < 5 || delay > 50 {
-			t.Fatalf("delay %v outside [5, 50]", delay)
+		if delays[0] < 5 || delays[0] > 50 {
+			t.Fatalf("delay %v outside [5, 50]", delays[0])
 		}
 	}
 }
@@ -57,8 +61,8 @@ func TestRouteDelayWithinBounds(t *testing.T) {
 func TestRouteFixedLatency(t *testing.T) {
 	n := testNetwork(t, NetworkConfig{LatencyMin: 7, LatencyMax: 7}, 1)
 	for i := 0; i < 100; i++ {
-		if delay, _ := n.route("a", "b"); delay != 7 {
-			t.Fatalf("delay %v, want 7", delay)
+		if delays := n.route("a", "b"); delays[0] != 7 {
+			t.Fatalf("delay %v, want 7", delays[0])
 		}
 	}
 }
@@ -66,8 +70,17 @@ func TestRouteFixedLatency(t *testing.T) {
 func TestRouteLossAlways(t *testing.T) {
 	n := testNetwork(t, NetworkConfig{LossProbability: 1}, 1)
 	for i := 0; i < 1000; i++ {
-		if _, ok := n.route("a", "b"); ok {
+		if delays := n.route("a", "b"); len(delays) != 0 {
 			t.Fatal("message delivered with LossProbability 1")
+		}
+	}
+}
+
+func TestRouteDuplicateAlways(t *testing.T) {
+	n := testNetwork(t, NetworkConfig{LatencyMin: 5, LatencyMax: 50, DuplicateProbability: 1}, 1)
+	for i := 0; i < 1000; i++ {
+		if delays := n.route("a", "b"); len(delays) != 2 {
+			t.Fatalf("%d copies with DuplicateProbability 1, want 2", len(delays))
 		}
 	}
 }
@@ -76,10 +89,8 @@ func TestRouteDeterministic(t *testing.T) {
 	first := testNetwork(t, testConfig, 42)
 	second := testNetwork(t, testConfig, 42)
 	for i := 0; i < 1000; i++ {
-		d1, ok1 := first.route("a", "b")
-		d2, ok2 := second.route("a", "b")
-		if d1 != d2 || ok1 != ok2 {
-			t.Fatalf("draw %d differs: (%v, %v) vs (%v, %v)", i, d1, ok1, d2, ok2)
+		if d1, d2 := first.route("a", "b"), second.route("a", "b"); !slices.Equal(d1, d2) {
+			t.Fatalf("draw %d differs: %v vs %v", i, d1, d2)
 		}
 	}
 }
@@ -129,17 +140,15 @@ func TestPartitionDoesNotShiftDraws(t *testing.T) {
 	parted.partition([][]protocol.NodeID{{"a"}, {"b"}})
 	for i := 0; i < 100; i++ {
 		plain.route("a", "b")
-		if _, ok := parted.route("a", "b"); ok {
+		if delays := parted.route("a", "b"); len(delays) != 0 {
 			t.Fatal("message crossed partition")
 		}
 	}
 	parted.heal()
 
 	for i := 0; i < 1000; i++ {
-		d1, ok1 := plain.route("a", "b")
-		d2, ok2 := parted.route("a", "b")
-		if d1 != d2 || ok1 != ok2 {
-			t.Fatalf("draw %d after heal differs: (%v, %v) vs (%v, %v)", i, d1, ok1, d2, ok2)
+		if d1, d2 := plain.route("a", "b"), parted.route("a", "b"); !slices.Equal(d1, d2) {
+			t.Fatalf("draw %d after heal differs: %v vs %v", i, d1, d2)
 		}
 	}
 }
