@@ -6,7 +6,7 @@ Protocol semantics and project decisions: [docs/protocol/protocol-specification.
 
 ## Status
 
-`protocol/` implements SWIM+Inf.+Susp.: round-robin probing, indirect probing, suspicion, gossip and refutation, plus join, rejoin and voluntary leave. `simulation/` runs it deterministically. The real runtime and the SeaweedFS integration are not implemented yet.
+`protocol/` implements SWIM+Inf.+Susp.: round-robin probing, indirect probing, suspicion, gossip and refutation, plus join, rejoin and voluntary leave. `simulation/` runs it deterministically, and `runtime/` runs it on a real network (UDP, with TCP for large messages). The SeaweedFS integration is not implemented yet.
 
 ## Build and test
 
@@ -20,6 +20,18 @@ go test ./...
 go test ./simulation/check -run TestSweep -sweep-seeds 10000   # long run
 go test ./simulation/check -run TestSweep -sweep-seed 42 -v    # one seed
 ```
+
+`runtime/loopback` runs six real nodes on 127.0.0.1, crashes one, lets one leave, and applies the same liveness checks (about 6 s). `go test -short ./...` skips it.
+
+## Run real nodes
+
+```sh
+go run ./cmd/swimnode -bind 127.0.0.1:7001 -initial-group 127.0.0.1:7001,127.0.0.1:7002 -records n1.jsonl
+go run ./cmd/swimnode -bind 127.0.0.1:7002 -initial-group 127.0.0.1:7001,127.0.0.1:7002 -records n2.jsonl
+go run ./cmd/swimnode -bind 127.0.0.1:7003 -join 127.0.0.1:7001
+```
+
+Node IDs are `host:port#generation`. Ctrl-C leaves the group gracefully; a second Ctrl-C or `kill -9` is a crash. `-records` writes membership changes as JSON lines, in the same format as `swimsim -records`.
 
 ## Run a simulation
 
