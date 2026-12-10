@@ -292,11 +292,17 @@ func (n *Node) Members(ctx context.Context) (protocol.NodeID, []protocol.Member,
 	}
 }
 
+// also after Run ended, for a final report.
 func (n *Node) Stats(ctx context.Context) (Stats, error) {
 	var stats Stats
 	finished := make(chan struct{})
 	if err := n.do(ctx, func() { stats = n.stats; close(finished) }); err != nil {
-		return Stats{}, err
+		select {
+		case <-n.done:
+			return n.stats, nil // Run returned: nothing writes stats any more
+		default:
+			return Stats{}, err
+		}
 	}
 	select {
 	case <-finished:
