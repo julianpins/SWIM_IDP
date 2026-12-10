@@ -26,10 +26,10 @@ func newFakeCluster() fakeCluster {
 func TestComplete(t *testing.T) {
 	f := newFakeCluster()
 	f.set("a", protocol.Member{ID: "c", State: protocol.Dead})
-	if err := Complete(f); err == nil || !strings.Contains(err.Error(), "b sees crashed c as Alive") {
+	if err := Complete(f); err == nil || !strings.Contains(err.Error(), "b sees stopped c as Alive") {
 		t.Fatalf("got %v, want b's view of c flagged", err)
 	}
-	f.set("b", protocol.Member{ID: "c", State: protocol.Dead})
+	f.set("b", protocol.Member{ID: "c", State: protocol.Left})
 	if err := Complete(f); err != nil {
 		t.Fatalf("unexpected: %v", err)
 	}

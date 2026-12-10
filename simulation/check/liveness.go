@@ -34,12 +34,12 @@ func Bound(config protocol.Config, n int) time.Duration {
 	return detect + rejoin + gossip + period
 }
 
-// L1: every live node sees every crashed node as Dead.
+// L1: every live node sees every crashed or stopped node it knows as Dead or Left.
 func Complete(c cluster) error {
 	for _, observer := range liveNodes(c) {
 		for _, m := range c.View(observer) {
-			if c.Crashed(m.ID) && m.State != protocol.Dead {
-				return fmt.Errorf("L1: %s sees crashed %s as %s", observer, m.ID, m.State)
+			if c.Crashed(m.ID) && m.State != protocol.Dead && m.State != protocol.Left {
+				return fmt.Errorf("L1: %s sees stopped %s as %s", observer, m.ID, m.State)
 			}
 		}
 	}

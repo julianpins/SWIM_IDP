@@ -10,6 +10,7 @@ import (
 
 type viewer interface {
 	View(id protocol.NodeID) []protocol.Member
+	HasLeft(id protocol.NodeID) bool
 }
 
 type observed struct{ observer, member protocol.NodeID }
@@ -80,6 +81,9 @@ func (c *Checker) change(v viewer, observer protocol.NodeID, now time.Duration, 
 	if ch.Incarnation > own {
 		return fmt.Errorf("%s at incarnation %d, but its own incarnation is %d", ch.Member, ch.Incarnation, own)
 	}
+	if ch.To == protocol.Left && !v.HasLeft(ch.Member) {
+		return fmt.Errorf("%s Left, but it never left", ch.Member)
+	}
 	switch ch.To {
 	case protocol.Suspect:
 		s := suspicion{ch.Member, ch.Incarnation}
@@ -103,10 +107,12 @@ func (c *Checker) change(v viewer, observer protocol.NodeID, now time.Duration, 
 // the specification's precedence table.
 func allowed(previous protocol.Member, to protocol.State, incarnation uint64) bool {
 	switch {
-	case previous.State == protocol.Dead:
+	case previous.State == protocol.Left:
 		return false
-	case to == protocol.Dead:
-		return true // Dead overrides at any incarnation
+	case previous.State == protocol.Dead:
+		return to == protocol.Left
+	case to == protocol.Dead || to == protocol.Left:
+		return true // at any incarnation
 	case to == protocol.Alive:
 		return incarnation > previous.Incarnation
 	case previous.State == protocol.Alive: // Alive -> Suspect

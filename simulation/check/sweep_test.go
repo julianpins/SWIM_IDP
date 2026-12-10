@@ -24,6 +24,7 @@ const streamSweepFaults = 1 << 32
 const (
 	sweepStable        = 20 * time.Second
 	sweepMaxCrashes    = 2
+	sweepMaxLeaves     = 1
 	sweepMaxPartitions = 2
 	sweepMaxPartition  = 3 * time.Second // below SuspicionTimeout: baseline SWIM does not heal longer partitions
 	sweepMaxLossBursts = 2
@@ -56,7 +57,7 @@ type timedFault struct {
 	fault simulation.Fault
 }
 
-// crashes (half of them restarted), partitions into two groups, loss and duplication bursts in phase 1;
+// crashes (half of them restarted), leaves, partitions into two groups, loss and duplication bursts in phase 1;
 // heal, loss 0 and duplication 0 when phase 2 starts.
 func faultPlan(seed uint64, nodes []protocol.NodeID) []timedFault {
 	random := rand.New(rand.NewPCG(seed, streamSweepFaults))
@@ -74,6 +75,9 @@ func faultPlan(seed uint64, nodes []protocol.NodeID) []timedFault {
 		if random.IntN(2) == 0 {
 			plan = append(plan, timedFault{until(at, 5), simulation.Fault{Kind: simulation.Restart, Node: id}})
 		}
+	}
+	for _, id := range order[len(order)-random.IntN(sweepMaxLeaves+1):] { // never a crashed node
+		plan = append(plan, timedFault{start(), simulation.Fault{Kind: simulation.Leave, Node: id}})
 	}
 	for range random.IntN(sweepMaxPartitions + 1) {
 		from := start()

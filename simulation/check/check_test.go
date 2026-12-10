@@ -15,6 +15,12 @@ const checkTimeout = 5 * time.Second
 type fakeViews map[protocol.NodeID][]protocol.Member
 
 func (f fakeViews) View(id protocol.NodeID) []protocol.Member { return f[id] }
+func (f fakeViews) HasLeft(id protocol.NodeID) bool           { return false }
+
+// b called Leave.
+type leftViews struct{ fakeViews }
+
+func (leftViews) HasLeft(id protocol.NodeID) bool { return id == "b" }
 
 func newFakeViews() fakeViews {
 	both := func() []protocol.Member { return []protocol.Member{{ID: "a"}, {ID: "b"}} }
@@ -70,6 +76,8 @@ func TestCheckerChanges(t *testing.T) {
 			{time.Second, alive(1)}}, "own incarnation is 0"},
 		{"wrong from state", 0, []step{
 			{time.Second, change(protocol.Suspect, protocol.Dead, 0)}}, "but the view had Alive"},
+		{"left without leaving", 0, []step{
+			{time.Second, change(protocol.Alive, protocol.Left, 0)}}, "never left"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -101,5 +109,32 @@ func TestCheckerSilentChange(t *testing.T) {
 	err := c.After(views, simulation.Entry{Event: simulation.Event{At: time.Second, Kind: simulation.Expire, Node: "a"}})
 	if err == nil || !strings.Contains(err.Error(), "but its changes say") {
 		t.Fatalf("got %v, want silent change detected", err)
+	}
+}
+
+// Left needs no suspicion and overrides Dead; nothing overrides Left.
+func TestCheckerLeft(t *testing.T) {
+	change := func(from, to protocol.State) protocol.Change {
+		return protocol.Change{Member: "b", Known: true, From: from, To: to}
+	}
+	steps := []struct {
+		change protocol.Change
+		want   string
+	}{
+		{change(protocol.Alive, protocol.Suspect), ""},
+		{change(protocol.Suspect, protocol.Dead), ""},
+		{change(protocol.Dead, protocol.Left), ""},
+		{change(protocol.Left, protocol.Dead), "illegal transition"},
+	}
+	views := leftViews{newFakeViews()}
+	c := New(views, []protocol.NodeID{"a", "b"}, checkTimeout)
+	for i, s := range steps {
+		views.set("a", protocol.Member{ID: "b", State: s.change.To})
+		entry := simulation.Entry{Event: simulation.Event{At: time.Duration(i) * checkTimeout, Kind: simulation.Expire, Node: "a"},
+			Changes: []protocol.Change{s.change}}
+		err := c.After(views, entry)
+		if (s.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), s.want)) {
+			t.Fatalf("step %d %s -> %s: got %v, want %q", i, s.change.From, s.change.To, err, s.want)
+		}
 	}
 }
