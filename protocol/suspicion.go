@@ -16,11 +16,11 @@ func (n *Node) learn(u Update) ([]Output, bool) {
 	if !changed {
 		return nil, false
 	}
-	if !known && u.State != Dead && n.started {
+	if !known && u.State.active() && n.started {
 		n.insertProbeTarget(u.Member)
 		n.unintroduced[u.Member] = true
 	}
-	if u.State == Dead {
+	if !u.State.active() {
 		delete(n.unintroduced, u.Member)
 	}
 	out := []Output{{Kind: Changed, Change: Change{Member: u.Member, Known: known,

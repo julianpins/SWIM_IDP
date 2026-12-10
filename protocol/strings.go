@@ -17,6 +17,8 @@ func (s State) String() string {
 		return "Suspect"
 	case Dead:
 		return "Dead"
+	case Left:
+		return "Left"
 	}
 	return fmt.Sprintf("State(%d)", uint8(s))
 }

@@ -36,7 +36,7 @@ func (n *Node) piggyback(out []Output) []Output {
 		}
 		n.notice(&out[i].Msg, out[i].To)
 	}
-	return out
+	return n.finishLeave(out)
 }
 
 func (n *Node) attach(msg *Message) {
@@ -59,12 +59,16 @@ func (n *Node) attach(msg *Message) {
 
 // deviations, see the specification. A message to a member we hold as Suspect or Dead tells it so, so it refutes
 // or rejoins; a message to a member that has not acked our probe yet introduces us. Adds at most two updates.
+// A node still joining sends no notices: its view is gossip it overheard, not a membership it has joined.
 func (n *Node) notice(msg *Message, to NodeID) {
+	if !n.started {
+		return
+	}
 	m, known := n.members[to]
-	if known && m.State != Alive {
+	if known && (m.State == Suspect || m.State == Dead) {
 		addUpdate(msg, Update{Member: to, State: m.State, Incarnation: m.Incarnation})
 	}
-	if n.unintroduced[to] {
+	if n.unintroduced[to] && !n.leaving {
 		addUpdate(msg, Update{Member: n.id, State: Alive, Incarnation: n.members[n.id].Incarnation})
 	}
 }
@@ -75,11 +79,11 @@ func addUpdate(msg *Message, u Update) {
 	}
 }
 
-// ⌈λ·ln(n)⌉ with n = non-Dead members including self; at least 1.
+// ⌈λ·ln(n)⌉ with n = active members including self; at least 1.
 func (n *Node) retransmitLimit() int {
 	live := 0
 	for _, m := range n.members {
-		if m.State != Dead {
+		if m.State.active() {
 			live++
 		}
 	}
@@ -91,7 +95,7 @@ func (n *Node) retransmitLimit() int {
 func (n *Node) receiveUpdates(updates []Update) []Output {
 	var out []Output
 	for _, u := range updates {
-		if u.Member == n.id && u.State == Dead {
+		if u.Member == n.id && u.State == Dead && !n.leaving {
 			n.stopped = true
 			return append(out, Output{Kind: Rejoin})
 		}
@@ -107,8 +111,8 @@ func (n *Node) receiveUpdates(updates []Update) []Output {
 // Suspect about self at the current incarnation
 func (n *Node) refute(u Update) {
 	self := n.members[n.id]
-	if u.State != Suspect || u.Incarnation < self.Incarnation {
-		return
+	if n.leaving || u.State != Suspect || u.Incarnation < self.Incarnation {
+		return // a leaving node's own update is its Left
 	}
 	self.Incarnation = u.Incarnation + 1
 	n.enqueue(Update{Member: n.id, State: Alive, Incarnation: self.Incarnation})

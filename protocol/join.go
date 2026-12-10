@@ -53,7 +53,7 @@ func (n *Node) onJoinAck(view []Update) []Output {
 		}
 	}
 	for id, m := range n.members {
-		if id != n.id && m.State != Dead {
+		if id != n.id && m.State.active() {
 			n.unintroduced[id] = true
 		}
 	}

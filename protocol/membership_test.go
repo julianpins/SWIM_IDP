@@ -33,6 +33,9 @@ func TestOverridesPrecedenceTable(t *testing.T) {
 		{Alive, Dead, lower, true},
 		{Alive, Dead, equal, true},
 		{Alive, Dead, higher, true},
+		{Alive, Left, lower, true},
+		{Alive, Left, equal, true},
+		{Alive, Left, higher, true},
 
 		{Suspect, Alive, lower, false},
 		{Suspect, Alive, equal, false},
@@ -43,6 +46,9 @@ func TestOverridesPrecedenceTable(t *testing.T) {
 		{Suspect, Dead, lower, true},
 		{Suspect, Dead, equal, true},
 		{Suspect, Dead, higher, true},
+		{Suspect, Left, lower, true},
+		{Suspect, Left, equal, true},
+		{Suspect, Left, higher, true},
 
 		{Dead, Alive, lower, false},
 		{Dead, Alive, equal, false},
@@ -53,6 +59,14 @@ func TestOverridesPrecedenceTable(t *testing.T) {
 		{Dead, Dead, lower, false},
 		{Dead, Dead, equal, false},
 		{Dead, Dead, higher, false},
+		{Dead, Left, lower, true}, // Left > Dead: views converge on why a member is gone
+		{Dead, Left, equal, true},
+		{Dead, Left, higher, true},
+
+		{Left, Alive, higher, false},
+		{Left, Suspect, higher, false},
+		{Left, Dead, higher, false},
+		{Left, Left, higher, false},
 	}
 	for _, c := range cases {
 		m := Member{ID: "b", State: c.existing, Incarnation: j}
@@ -107,6 +121,16 @@ func TestApplyUpdateStaleUnchanged(t *testing.T) {
 	}
 	if m := n.members["b"]; m.State != Alive || m.Incarnation != 3 {
 		t.Errorf("stale update modified entry: %+v", m)
+	}
+}
+
+func TestApplyUpdateLeftIsFinal(t *testing.T) {
+	n := testNode(t)
+	n.applyUpdate(Update{Member: "b", State: Left, Incarnation: 0})
+	for _, state := range []State{Alive, Suspect, Dead, Left} {
+		if _, changed := n.applyUpdate(Update{Member: "b", State: state, Incarnation: 100}); changed {
+			t.Errorf("state %d overrode Left", state)
+		}
 	}
 }
 

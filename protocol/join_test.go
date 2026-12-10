@@ -143,3 +143,14 @@ func TestReplyToDeadMemberCarriesDead(t *testing.T) {
 		t.Error("Ack to live b carries Dead(b)")
 	}
 }
+
+// a joiner's view is overheard gossip: its JoinReqs carry no Dead notice about the contact.
+func TestJoiningNodeSendsNoNotices(t *testing.T) {
+	j := joiner(t)
+	j.Join([]NodeID{"a", "b"})
+	j.Receive("c", Message{Kind: Ping, Probe: 1, Updates: []Update{{Member: "b", State: Dead}}})
+	req := sends(j.Fire(Timer{Kind: JoinTimeout, Probe: 1}), JoinReq)
+	if len(req) != 1 || req[0].To != "b" || slices.Contains(req[0].Msg.Updates, Update{Member: "b", State: Dead}) {
+		t.Errorf("JoinReq %+v, want one to b without Dead(b)", req)
+	}
+}

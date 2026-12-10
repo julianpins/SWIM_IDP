@@ -21,7 +21,7 @@ func (n *Node) startProbing() []Output {
 	assert(!n.started, "Start: already started")
 	n.started = true
 	for id, m := range n.members {
-		if id != n.id && m.State != Dead {
+		if id != n.id && m.State.active() {
 			n.probeOrder = append(n.probeOrder, id)
 		}
 	}
@@ -55,7 +55,7 @@ func (n *Node) nextTarget() (NodeID, bool) {
 		}
 		id := n.probeOrder[n.next]
 		n.next++
-		if n.members[id].State != Dead {
+		if n.members[id].State.active() {
 			return id, true
 		}
 	}
@@ -124,7 +124,7 @@ func (n *Node) onProbeTimeout(t Timer) []Output {
 func (n *Node) pickIntermediaries(target NodeID, k int) []NodeID {
 	candidates := make([]NodeID, 0, len(n.probeOrder))
 	for _, id := range n.probeOrder { // deterministic order, unlike the map
-		if id != target && n.members[id].State != Dead {
+		if id != target && n.members[id].State.active() {
 			candidates = append(candidates, id)
 		}
 	}

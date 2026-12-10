@@ -29,7 +29,8 @@ const (
 	Send OutputKind = iota
 	SetTimer
 	Changed
-	Rejoin // this ID was declared Dead and the node stopped; rejoin under a new ID
+	Rejoin  // this ID was declared Dead and the node stopped; rejoin under a new ID
+	Stopped // the node announced its leave and stopped
 )
 
 // environment effect.
@@ -56,6 +57,7 @@ type Node struct {
 
 	started      bool
 	stopped      bool
+	leaving      bool
 	contacts     []NodeID
 	joinAttempt  uint64
 	unintroduced map[NodeID]bool // members learned after the initial view that have not acked our probe yet
