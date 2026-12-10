@@ -57,15 +57,15 @@ Keep an ordered member list and traverse it sequentially. Insert new members at 
 ## Dynamic membership
 
 - **Initial group:** every member starts with the full member list (all Alive, incarnation 0). See Decisions.
-- **Join:** the joiner contacts one known member, which announces it. Alive is then disseminated. The contact is a static coordinator, as in the paper's prototype (Section 3.2).
+- **Join:** the joiner sends JoinReq to a known contact. The contact announces the joiner (Alive, disseminated) and replies with a JoinAck carrying its full view. See Decisions.
 - **Leave:** a voluntary leave is announced before shutdown, and is represented separately from crash detection.
-- **Restart:** a restarted process is a new member with a new ID, incarnation 0, joining through the coordinator. See Decisions.
+- **Restart:** a restarted process is a new member with a new ID, incarnation 0, joining through its contacts. See Decisions.
 
 ## Availability Zones
 
 AZ is metadata only. Expose it to the simulator and the evaluation code. The baseline must not change probe selection, precedence, dissemination or suspicion based on AZ. AZ-aware behavior is a separate experimental extension. Candidate extensions are collected in `extensions.md`.
 
-## Invariants
+is ## Invariants
 
 - A failed direct probe alone never leads to Dead. A failed indirect round leads to Suspect, not Dead.
 - Only the member itself increments its incarnation. Stale updates never override newer ones, and Confirm overrides Alive and Suspect.
@@ -80,6 +80,41 @@ AZ is metadata only. Expose it to the simulator and the evaluation code. The bas
 - **Updates:** precedence table, duplicate and outdated updates, concurrent suspicions, Confirm overriding.
 - **Dissemination:** piggybacking on all three message types, prioritization, retransmission limit, eventual delivery under loss.
 - **Network/faults:** loss, delay, reordering, duplication, partitions, crash and restart.
+
+## Simulation checks
+
+`simulation/check` runs many seeds with random faults (`TestSweep`). It only reads node views and the trace; the simulator does not depend on it.
+
+Phase 1 injects crashes, partitions into two groups, and loss bursts. Phase 2 starts by healing partitions and setting loss to 0, and adds no faults.
+
+Safety, after every event:
+- **S1** An entry changes only as the precedence table allows.
+- **S2** Dead is final.
+- **S3** No node knows a higher incarnation for a member than the member itself.
+- **S4** Dead at incarnation i only after some node has suspected that member at i for at least `SuspicionTimeout`.
+- **S5** A node's view matches its `Changed` outputs (no silent changes).
+
+Liveness, by `B` after phase 2 starts:
+- **L1** Every live node sees every crashed node it knows as Dead. A process that stopped after Rejoin counts as crashed.
+- **L2** Every live node knows every live node as Alive, at any incarnation. A pair where neither side sees the other as Alive is a known limitation (below): the sweep logs it instead of failing.
+- **L3** No message sent after the deadline carries updates.
+
+`B = (2n−1)·T + T + SuspicionTimeout + (2n−1)·T + (n−1)·T + (2n−1)·T + ⌈λ·ln n⌉·T + T`:
+- a member is probed (round-robin bound, Section 4.3), suspected at the end of the period and declared Dead
+- a falsely declared node probes a node that holds its Dead and receives the Dead notice
+- it rejoins, with one attempt per contact, and probes every member, which introduces it
+- the last updates use up their retransmissions, plus latency slack
+
+`B` assumes no faults and no loss in phase 2, `2·LatencyMax < ProbeTimeout`, and `n ≤ MaxUpdatesPerMessage`.
+
+Decisions:
+- **Independent oracle.** The checker restates the precedence table from this document instead of calling the protocol's implementation. Checking the protocol against itself could never fail. When the table changes, both copies change.
+- **Faults address processes.** Crash and Restart of `n3` hit n3's latest process (e.g. `n3#1` after a rejoin). A joiner's contacts are the configured node IDs, resolved to their latest processes, as a seed address would be.
+- **Protocol-internal invariants are unit-tested, not swept.** For example, a node never applies an update about itself. The sweep checks SWIM's externally visible behavior.
+
+Known limitations of the baseline, found by the sweep:
+- **Long partitions split the group permanently.** After a partition longer than `SuspicionTimeout`, each side holds the other as Dead and never probes it, so no Dead notice and no refutation crosses. The sweep keeps partitions below `SuspicionTimeout`.
+- **Mutual ignorance.** Heavy loss (bursts up to 50%), partitions that end just before a suspicion expires, and rejoins can leave two live nodes that each hold the other as Dead or do not know it. Neither probes the other, and dissemination is finite, so nothing ever repairs the pair. Loss bursts are not capped; L2 logs such pairs instead of failing. About 0.1% of seeds hit this.
 
 ## Decisions
 
@@ -103,14 +138,26 @@ AZ is metadata only. Expose it to the simulator and the evaluation code. The bas
   - **Message size.** Each message carries at most `MaxUpdatesPerMessage` updates. A byte limit follows once serialization exists.
   - **Order.** The least-transmitted updates go first, with ties broken by member ID.
   - **Buffer.** It holds at most one update per member. A newer update replaces the older one and resets its count. Dead updates are disseminated like any other.
-  - **Refutation.** Suspect about self at the current incarnation or higher sets the incarnation to that value + 1 and enqueues Alive. Alive about self and stale suspicions are ignored. Dead about self is ignored until join exists; the paper requires a rejoin.
+  - **Refutation.** Suspect about self at the current incarnation or higher sets the incarnation to that value + 1 and enqueues Alive. Alive about self and stale suspicions are ignored. Dead about self emits `Rejoin` and stops the node; the environment starts a new process with a new ID (paper Section 4.2 requires a rejoin).
 - **Observability.**
   - Every change to a member's entry in a node's view is emitted as a `Changed` output: member, previous and new state, incarnation, and whether the member was known before. It carries no timestamp; the environment adds one.
   - The initial member list emits nothing.
   - A refutation emits nothing at the refuting node. It becomes visible as Suspect → Alive in the views of the nodes that suspected it, which is all the detection metrics need.
   - The simulator stores the changes with the trace entry of the event that caused them, so they are part of the trace hash.
 - **Ping from an unknown sender.** It is answered, but the sender is not added to the view. Members are added only through updates; the paper learns about members only through join announcements and dissemination.
-- **Coordinator.** Rejoins contact the first member of the configured node list. If that member is crashed, the first live one is used instead (our addition; the paper uses a single static coordinator).
+- **Join (paper Section 3.2 uses one static coordinator; the rest is ours).**
+  - The joiner tries its contacts in turn, one per `ProtocolPeriod` (`JoinTimeout`), until a JoinAck arrives.
+  - Only a started member answers JoinReq. A member still joining has a partial view; answering would announce the joiner to almost nobody.
+  - The JoinAck carries the contact's full view and no piggybacked gossip. The joiner applies the view under the precedence rules but does not gossip it, because it is no news to the group.
+  - The joiner does not gossip its own Alive; the contact does, and the joiner introduces itself (below).
+  - Members learned later are inserted into the probe order at random positions (Section 4.3).
+- **Suspect and Dead notice (deviation).** Every message to a member that the node holds as Suspect or Dead carries that update, even after its gossip ran out. It may exceed `MaxUpdatesPerMessage` by one.
+  - Suspect: the member refutes in its reply, so the prober un-marks it through the incarnation-checked Alive. This realizes the paper's rule that a successful ping of a suspected member un-marks it and spreads Alive (Section 4.2). Taken literally, that rule conflicts with the precedence table: the prober cannot raise the member's incarnation, so its Alive would not override Suspect at other members.
+  - Dead: the member learns it was declared Dead and rejoins. The paper relies on gossip alone, so a falsely declared member that misses the finite Dead gossip would keep running and never rejoin.
+- **Self-introduction (deviation).** Every message to a member that has not acked one of our direct probes yet carries our own Alive at our current incarnation. This applies to every member of a joiner's JoinAck view and to every member a node learns about after its initial view. The member is introduced once it acks a direct probe or is declared Dead.
+  - Why: the paper's join relies on infection-style dissemination, which reaches all members only with high probability (Section 4.1). A member that misses it never learns about the joiner, even though the joiner keeps pinging it. The same happens with concurrent joins, where neither joiner is in the other's JoinAck view.
+  - Members are still learned only through updates, never from a message's sender, so precedence and tombstones apply. A member that holds us as Dead ignores the Alive and replies with the Dead notice.
+  - The notices add at most two updates beyond `MaxUpdatesPerMessage`.
 
 ## Open decisions
 
@@ -122,5 +169,6 @@ Document and justify each of these before or during implementation:
 - serialization format
 - leave representation
 - membership scope across AZs
+- **Message authentication.** The baseline trusts every received message: any sender can piggyback Alive or Dead about anyone. Admission control belongs in `runtime/` (e.g. an HMAC with a group key), not in the protocol.
 
 Never introduce behavior that neither the paper nor this document specifies without saying so.

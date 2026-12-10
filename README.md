@@ -14,6 +14,13 @@ Protocol semantics and project decisions: [docs/protocol/protocol-specification.
 go test ./...
 ```
 
+`TestSweep` runs 100 seeds with random crashes, partitions and loss bursts. It checks the safety invariants after every event, and liveness once the faults stop (`simulation/check/`, see "Simulation checks" in the spec). A failure prints the seed, the faults and the membership changes; seeds that hit a known baseline limitation are logged (`-v`).
+
+```sh
+go test ./simulation/check -run TestSweep -sweep-seeds 10000   # long run
+go test ./simulation/check -run TestSweep -sweep-seed 42 -v    # one seed
+```
+
 ## Run a simulation
 
 ```sh
