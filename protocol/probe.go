@@ -18,9 +18,10 @@ type relay struct {
 
 // builds the probe order and starts the first period.
 func (n *Node) startProbing() []Output {
-	assert(n.probeOrder == nil, "Start: already started")
-	for id := range n.members {
-		if id != n.id {
+	assert(!n.started, "Start: already started")
+	n.started = true
+	for id, m := range n.members {
+		if id != n.id && m.State != Dead {
 			n.probeOrder = append(n.probeOrder, id)
 		}
 	}
@@ -61,6 +62,15 @@ func (n *Node) nextTarget() (NodeID, bool) {
 	return "", false
 }
 
+// paper Section 4.3: a new member goes to a uniformly random position.
+func (n *Node) insertProbeTarget(id NodeID) {
+	i := n.rng.IntN(len(n.probeOrder) + 1)
+	n.probeOrder = slices.Insert(n.probeOrder, i, id)
+	if i < n.next {
+		n.next++
+	}
+}
+
 // Fisher-Yates shuffle.
 func (n *Node) shuffle() {
 	for i := len(n.probeOrder) - 1; i > 0; i-- {
@@ -89,6 +99,9 @@ func (n *Node) onAck(from NodeID, m Message) []Output {
 	forwarded := m.Target == n.probe.target && slices.Contains(n.probe.intermediaries, from)
 	if direct || forwarded {
 		n.probe.acked = true
+	}
+	if direct {
+		delete(n.unintroduced, from)
 	}
 	return nil
 }

@@ -29,6 +29,10 @@ func (k MessageKind) String() string {
 		return "PingReq"
 	case Ack:
 		return "Ack"
+	case JoinReq:
+		return "JoinReq"
+	case JoinAck:
+		return "JoinAck"
 	}
 	return fmt.Sprintf("MessageKind(%d)", uint8(k))
 }
@@ -43,6 +47,8 @@ func (k TimerKind) String() string {
 		return "PeriodEnd"
 	case RelayTimeout:
 		return "RelayTimeout"
+	case JoinTimeout:
+		return "JoinTimeout"
 	}
 	return fmt.Sprintf("TimerKind(%d)", uint8(k))
 }

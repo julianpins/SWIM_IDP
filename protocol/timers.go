@@ -7,6 +7,7 @@ const (
 	SuspicionTimeout
 	PeriodEnd
 	RelayTimeout
+	JoinTimeout // Probe: the join attempt
 )
 
 type Timer struct {

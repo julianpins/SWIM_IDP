@@ -15,10 +15,10 @@ type Rand interface {
 }
 
 type Config struct {
-	ProtocolPeriod     time.Duration
-	ProbeTimeout       time.Duration
-	SuspicionTimeout   time.Duration
-	IndirectProbeCount int
+	ProtocolPeriod       time.Duration
+	ProbeTimeout         time.Duration
+	SuspicionTimeout     time.Duration
+	IndirectProbeCount   int
 	RetransmitMultiplier int
 	MaxUpdatesPerMessage int
 }
@@ -28,16 +28,17 @@ type OutputKind uint8
 const (
 	Send OutputKind = iota
 	SetTimer
-	Changed 
+	Changed
+	Rejoin // this ID was declared Dead and the node stopped; rejoin under a new ID
 )
 
 // environment effect.
 type Output struct {
-	Kind  OutputKind
-	To    NodeID
-	Msg   Message
-	After time.Duration
-	Timer Timer
+	Kind   OutputKind
+	To     NodeID
+	Msg    Message
+	After  time.Duration
+	Timer  Timer
 	Change Change
 }
 
@@ -52,6 +53,12 @@ type Node struct {
 	probeID    uint64
 	relays     map[uint64]relay
 	gossip     []broadcast
+
+	started      bool
+	stopped      bool
+	contacts     []NodeID
+	joinAttempt  uint64
+	unintroduced map[NodeID]bool // members learned after the initial view that have not acked our probe yet
 }
 
 func (c Config) Validate() error {
@@ -87,7 +94,8 @@ func New(id NodeID, cfg Config, rng Rand, members []NodeID) (*Node, error) {
 	if rng == nil {
 		return nil, errors.New("protocol: rng is nil")
 	}
-	n := &Node{id: id, cfg: cfg, rng: rng, members: map[NodeID]*Member{id: {ID: id}}, relays: map[uint64]relay{}}
+	n := &Node{id: id, cfg: cfg, rng: rng, members: map[NodeID]*Member{id: {ID: id}}, relays: map[uint64]relay{},
+		unintroduced: map[NodeID]bool{}}
 	for _, m := range members {
 		if m == "" {
 			return nil, errors.New("protocol: empty member ID")
@@ -99,7 +107,6 @@ func New(id NodeID, cfg Config, rng Rand, members []NodeID) (*Node, error) {
 	}
 	return n, nil
 }
-
 
 func (n *Node) Members() []Member {
 	out := make([]Member, 0, len(n.members))
@@ -113,12 +120,21 @@ func (n *Node) Members() []Member {
 // start probing with initial view.
 func (n *Node) Start() []Output { return n.piggyback(n.startProbing()) }
 
-// join existing group
-func (n *Node) Join(contact NodeID) []Output { return nil }
+// joins through contacts, tried in order until one answers; the node's view must not hold other members.
+func (n *Node) Join(contacts []NodeID) []Output { return n.piggyback(n.join(contacts)) }
 
 func (n *Node) Receive(from NodeID, m Message) []Output {
 	assert(from != "" && from != n.id, "Receive: invalid sender")
-	out := n.receiveUpdates(m.Updates)
+	if n.stopped {
+		return nil
+	}
+	var out []Output
+	if m.Kind != JoinAck { // a JoinAck carries a view, not updates
+		out = n.receiveUpdates(m.Updates)
+	}
+	if n.stopped {
+		return out
+	}
 	switch m.Kind {
 	case Ping:
 		out = append(out, n.onPing(from, m)...)
@@ -126,6 +142,10 @@ func (n *Node) Receive(from NodeID, m Message) []Output {
 		out = append(out, n.onAck(from, m)...)
 	case PingReq:
 		out = append(out, n.onPingReq(from, m)...)
+	case JoinReq:
+		out = append(out, n.onJoinReq(from)...)
+	case JoinAck:
+		out = append(out, n.onJoinAck(m.Updates)...)
 	default:
 		assert(false, "Receive: unknown message kind")
 	}
@@ -133,6 +153,9 @@ func (n *Node) Receive(from NodeID, m Message) []Output {
 }
 
 func (n *Node) Fire(t Timer) []Output {
+	if n.stopped {
+		return nil
+	}
 	var out []Output
 	switch t.Kind {
 	case PeriodEnd:
@@ -143,6 +166,8 @@ func (n *Node) Fire(t Timer) []Output {
 		out = n.onRelayTimeout(t)
 	case SuspicionTimeout:
 		out = n.onSuspicionTimeout(t)
+	case JoinTimeout:
+		out = n.onJoinTimeout(t)
 	default:
 		assert(false, "Fire: unknown timer kind")
 	}

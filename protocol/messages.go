@@ -6,6 +6,8 @@ const (
 	Ping MessageKind = iota
 	PingReq
 	Ack
+	JoinReq
+	JoinAck
 )
 
 type Message struct {

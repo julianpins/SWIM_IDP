@@ -24,29 +24,55 @@ func (n *Node) enqueue(u Update) {
 	n.gossip = append(n.gossip, broadcast{update: u})
 }
 
-// attaches up to MaxUpdatesPerMessage least-transmitted updates to every Send.
+// attaches up to MaxUpdatesPerMessage least-transmitted updates to every Send (JoinAck carries the view instead),
+// plus the notices for the receiver.
 func (n *Node) piggyback(out []Output) []Output {
 	for i := range out {
-		if out[i].Kind != Send || len(n.gossip) == 0 {
+		if out[i].Kind != Send {
 			continue
 		}
-		slices.SortFunc(n.gossip, func(a, b broadcast) int {
-			if c := cmp.Compare(a.transmissions, b.transmissions); c != 0 {
-				return c
-			}
-			return strings.Compare(string(a.update.Member), string(b.update.Member))
-		})
-		k := min(n.cfg.MaxUpdatesPerMessage, len(n.gossip))
-		updates := make([]Update, k) // own copy: messages never alias the buffer
-		for j := range k {
-			updates[j] = n.gossip[j].update
-			n.gossip[j].transmissions++
+		if out[i].Msg.Kind != JoinAck && len(n.gossip) > 0 {
+			n.attach(&out[i].Msg)
 		}
-		out[i].Msg.Updates = updates
-		limit := n.retransmitLimit()
-		n.gossip = slices.DeleteFunc(n.gossip, func(b broadcast) bool { return b.transmissions >= limit })
+		n.notice(&out[i].Msg, out[i].To)
 	}
 	return out
+}
+
+func (n *Node) attach(msg *Message) {
+	slices.SortFunc(n.gossip, func(a, b broadcast) int {
+		if c := cmp.Compare(a.transmissions, b.transmissions); c != 0 {
+			return c
+		}
+		return strings.Compare(string(a.update.Member), string(b.update.Member))
+	})
+	k := min(n.cfg.MaxUpdatesPerMessage, len(n.gossip))
+	updates := make([]Update, k) // own copy: messages never alias the buffer
+	for j := range k {
+		updates[j] = n.gossip[j].update
+		n.gossip[j].transmissions++
+	}
+	msg.Updates = updates
+	limit := n.retransmitLimit()
+	n.gossip = slices.DeleteFunc(n.gossip, func(b broadcast) bool { return b.transmissions >= limit })
+}
+
+// deviations, see the specification. A message to a member we hold as Suspect or Dead tells it so, so it refutes
+// or rejoins; a message to a member that has not acked our probe yet introduces us. Adds at most two updates.
+func (n *Node) notice(msg *Message, to NodeID) {
+	m, known := n.members[to]
+	if known && m.State != Alive {
+		addUpdate(msg, Update{Member: to, State: m.State, Incarnation: m.Incarnation})
+	}
+	if n.unintroduced[to] {
+		addUpdate(msg, Update{Member: n.id, State: Alive, Incarnation: n.members[n.id].Incarnation})
+	}
+}
+
+func addUpdate(msg *Message, u Update) {
+	if !slices.Contains(msg.Updates, u) {
+		msg.Updates = append(msg.Updates, u)
+	}
 }
 
 // ⌈λ·ln(n)⌉ with n = non-Dead members including self; at least 1.
@@ -65,6 +91,10 @@ func (n *Node) retransmitLimit() int {
 func (n *Node) receiveUpdates(updates []Update) []Output {
 	var out []Output
 	for _, u := range updates {
+		if u.Member == n.id && u.State == Dead {
+			n.stopped = true
+			return append(out, Output{Kind: Rejoin})
+		}
 		if u.Member == n.id {
 			n.refute(u)
 			continue

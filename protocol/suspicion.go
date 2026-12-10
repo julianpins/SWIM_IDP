@@ -1,20 +1,35 @@
 package protocol
 
-// applies u; reports and disseminates every change and starts a suspicion timer on a new Suspect.
+// applies u and disseminates it if it changed the view.
 func (n *Node) update(u Update) []Output {
+	out, changed := n.learn(u)
+	if changed {
+		n.enqueue(u)
+	}
+	return out
+}
+
+// applies u; reports every change and starts a suspicion timer on a new Suspect.
+func (n *Node) learn(u Update) ([]Output, bool) {
 	_, known := n.members[u.Member]
 	previous, changed := n.applyUpdate(u)
 	if !changed {
-		return nil
+		return nil, false
 	}
-	n.enqueue(u)
+	if !known && u.State != Dead && n.started {
+		n.insertProbeTarget(u.Member)
+		n.unintroduced[u.Member] = true
+	}
+	if u.State == Dead {
+		delete(n.unintroduced, u.Member)
+	}
 	out := []Output{{Kind: Changed, Change: Change{Member: u.Member, Known: known,
 		From: previous, To: u.State, Incarnation: u.Incarnation}}}
 	if u.State != Suspect {
-		return out
+		return out, true
 	}
 	return append(out, Output{Kind: SetTimer, After: n.cfg.SuspicionTimeout,
-		Timer: Timer{Kind: SuspicionTimeout, Member: u.Member, Incarnation: u.Incarnation}})
+		Timer: Timer{Kind: SuspicionTimeout, Member: u.Member, Incarnation: u.Incarnation}}), true
 }
 
 // unacked probe (direct and indirect) suspects the target, then the next period starts.

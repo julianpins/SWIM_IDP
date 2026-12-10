@@ -1,6 +1,10 @@
 package protocol
 
-import "testing"
+import (
+	"math/rand/v2"
+	"slices"
+	"testing"
+)
 
 func timers(out []Output, kind TimerKind) []Timer {
 	var found []Timer
@@ -100,5 +104,29 @@ func TestStaleSuspicionTimeoutIgnored(t *testing.T) {
 		if m := n.members[target]; m.State != u.State || m.Incarnation != u.Incarnation {
 			t.Errorf("%s: stale timer changed %+v", name, m)
 		}
+	}
+}
+
+// a Ping to a suspected member carries the suspicion even after its gossip ran out, so the Ack carries the refutation.
+func TestPingToSuspectRefutedInAck(t *testing.T) {
+	prober := probeNode(t, 1)
+	prober.Start()
+	prober.update(Update{Member: "a", State: Suspect})
+	prober.gossip = nil
+	ping := prober.piggyback([]Output{{Kind: Send, To: "a", Msg: Message{Kind: Ping, Probe: 9}}})[0].Msg
+	if !slices.Contains(ping.Updates, Update{Member: "a", State: Suspect}) {
+		t.Fatalf("Ping to suspected a carries %+v, want Suspect(a)", ping.Updates)
+	}
+	target, err := New("a", validConfig(), rand.New(rand.NewPCG(2, 0)), []NodeID{"self", "a", "b", "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ack := sends(target.Receive("self", ping), Ack)[0].Msg
+	prober.Receive("a", ack)
+	if m := prober.members["a"]; m.State != Alive || m.Incarnation != 1 {
+		t.Errorf("a = %+v after the Ack, want Alive 1", m)
+	}
+	if ack := sends(prober.Receive("b", Message{Kind: Ping, Probe: 3}), Ack)[0].Msg; slices.Contains(ack.Updates, Update{Member: "b", State: Suspect}) {
+		t.Error("Ack to Alive b carries a suspicion")
 	}
 }
