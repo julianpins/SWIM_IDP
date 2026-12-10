@@ -1,6 +1,6 @@
 // swimsim runs one deterministic simulation and prints its trace.
 //
-//	go run ./cmd/swimsim -nodes 5 -seed 1 -until 30s -crash n3@2s
+//	go run ./cmd/swimsim -nodes 5 -seed 1 -until 30s -crash n3@2s -leave n4@5s
 //
 // Flag defaults are for exploration, not experiments: experiment parameters belong in evaluation/configs/.
 package main
@@ -40,17 +40,17 @@ const (
 	defaultLoss = 0.05
 )
 
-type crash struct {
+type nodeAt struct {
 	node protocol.NodeID
 	at   time.Duration
 }
 
-// repeatable -crash id@time.
-type crashFlag []crash
+// repeatable id@time, e.g. -crash n3@2s.
+type nodeAtFlag []nodeAt
 
-func (c *crashFlag) String() string { return fmt.Sprint(*c) }
+func (c *nodeAtFlag) String() string { return fmt.Sprint(*c) }
 
-func (c *crashFlag) Set(value string) error {
+func (c *nodeAtFlag) Set(value string) error {
 	id, at, ok := strings.Cut(value, "@")
 	if !ok || id == "" {
 		return errors.New("want id@time, e.g. n3@2s")
@@ -59,7 +59,7 @@ func (c *crashFlag) Set(value string) error {
 	if err != nil {
 		return err
 	}
-	*c = append(*c, crash{node: protocol.NodeID(id), at: d})
+	*c = append(*c, nodeAt{node: protocol.NodeID(id), at: d})
 	return nil
 }
 
@@ -77,8 +77,9 @@ func run() error {
 	queue := flag.Int("queue", defaultQueue, "event queue capacity")
 	changesOnly := flag.Bool("changes-only", false, "print only membership changes")
 	jsonOutput := flag.Bool("json", false, "write the run and its trace as JSON (for scripts/trace_animation.py)")
-	var crashList crashFlag
+	var crashList, leaveList nodeAtFlag
 	flag.Var(&crashList, "crash", "crash a node at a virtual time, id@time (repeatable)")
+	flag.Var(&leaveList, "leave", "a node leaves voluntarily at a virtual time, id@time (repeatable)")
 
 	var config simulation.Config
 	flag.DurationVar(&config.Protocol.ProtocolPeriod, "period", defaultPeriod, "protocol period")
@@ -111,6 +112,11 @@ func run() error {
 	}
 	for _, c := range crashList {
 		if err := sim.Schedule(c.at, simulation.Fault{Kind: simulation.Crash, Node: c.node}); err != nil {
+			return err
+		}
+	}
+	for _, l := range leaveList {
+		if err := sim.Schedule(l.at, simulation.Fault{Kind: simulation.Leave, Node: l.node}); err != nil {
 			return err
 		}
 	}

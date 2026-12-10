@@ -26,8 +26,9 @@ const (
 type simNode struct {
 	id      protocol.NodeID
 	node    *protocol.Node
-	crashed bool // crashed, or stopped after Rejoin
+	crashed bool // crashed, or stopped after Rejoin or Leave
 	joiner  bool // boots with Join instead of Start
+	left    bool // Leave was called
 }
 
 type Simulator struct {
@@ -150,10 +151,16 @@ func (s *Simulator) View(id protocol.NodeID) []protocol.Member {
 	return s.nodes[i].node.Members()
 }
 
-// whether the node has crashed; false for an unknown ID.
+// whether the node has crashed or stopped; false for an unknown ID.
 func (s *Simulator) Crashed(id protocol.NodeID) bool {
 	i, ok := s.index[id]
 	return ok && s.nodes[i].crashed
+}
+
+// whether Leave was called on the node; false for an unknown ID.
+func (s *Simulator) HasLeft(id protocol.NodeID) bool {
+	i, ok := s.index[id]
+	return ok && s.nodes[i].left
 }
 
 // turns a node's outputs into events, in order; changes go to the current trace entry.
@@ -167,8 +174,13 @@ func (s *Simulator) apply(i int, out []protocol.Output) error {
 			entry.Changes = append(entry.Changes, o.Change)
 			continue
 		case protocol.Send:
-			for _, delay := range s.net.route(from, o.To) {
-				e := Event{At: s.sched.now + delay, Kind: Deliver, Node: o.To, From: from, Msg: o.Msg, Sent: s.sched.now}
+			to := o.To
+			if o.Msg.Kind == protocol.JoinReq { // contacts are addresses: whatever process runs there answers
+				j, _ := s.current(to)
+				to = s.nodes[j].id
+			}
+			for _, delay := range s.net.route(from, to) {
+				e := Event{At: s.sched.now + delay, Kind: Deliver, Node: to, From: from, Msg: o.Msg, Sent: s.sched.now}
 				if err := s.sched.push(e); err != nil {
 					return err
 				}
@@ -176,6 +188,9 @@ func (s *Simulator) apply(i int, out []protocol.Output) error {
 			continue
 		case protocol.SetTimer:
 			e = Event{At: s.sched.now + o.After, Kind: Expire, Node: from, Timer: o.Timer}
+		case protocol.Stopped:
+			s.nodes[i].crashed = true
+			continue
 		case protocol.Rejoin:
 			s.nodes[i].crashed = true
 			if err := s.spawn(from); err != nil {
@@ -240,6 +255,16 @@ func (s *Simulator) applyFault(f Fault) error {
 		}
 		s.nodes[i].crashed = true
 		return s.spawn(f.Node)
+	case Leave:
+		i, ok := s.current(f.Node)
+		if !ok {
+			return fmt.Errorf("leave: unknown node %q", f.Node)
+		}
+		if s.nodes[i].crashed {
+			return nil // a crashed node cannot announce anything
+		}
+		s.nodes[i].left = true
+		return s.apply(i, s.nodes[i].node.Leave())
 	case Partition:
 		s.net.partition(f.Groups)
 	case HealPartition:

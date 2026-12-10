@@ -350,3 +350,31 @@ func TestSetDuplicate(t *testing.T) {
 		t.Error("duplication -1 accepted")
 	}
 }
+
+// a node that leaves is seen as Left everywhere, stops, and is never suspected.
+func TestLeave(t *testing.T) {
+	s := testSim(t, 1)
+	if err := s.Schedule(2*time.Second, Fault{Kind: Leave, Node: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Run(20 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Crashed("b") || !s.HasLeft("b") || s.HasLeft("a") {
+		t.Fatalf("b crashed %v, left %v; a left %v", s.Crashed("b"), s.HasLeft("b"), s.HasLeft("a"))
+	}
+	for _, id := range []protocol.NodeID{"a", "c"} {
+		for _, m := range s.View(id) {
+			if m.ID == "b" && m.State != protocol.Left {
+				t.Errorf("%s sees b as %s, want Left", id, m.State)
+			}
+		}
+	}
+	for _, entry := range s.Trace() {
+		for _, c := range entry.Changes {
+			if c.Member == "b" && c.To != protocol.Left {
+				t.Errorf("%v: b changed to %s at %s", entry.Event.At, c.To, entry.Event.Node)
+			}
+		}
+	}
+}

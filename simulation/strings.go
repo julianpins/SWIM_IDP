@@ -36,6 +36,8 @@ func (k FaultKind) String() string {
 		return "SetLoss"
 	case SetDuplicate:
 		return "SetDuplicate"
+	case Leave:
+		return "Leave"
 	}
 	return fmt.Sprintf("FaultKind(%d)", uint8(k))
 }

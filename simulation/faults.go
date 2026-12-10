@@ -11,6 +11,7 @@ const (
 	HealPartition
 	SetLoss      // sets the network's loss probability to Loss, e.g. for loss bursts
 	SetDuplicate // sets the network's duplication probability to Duplicate
+	Leave        // the node announces a voluntary leave and stops once announced
 )
 
 type Fault struct {

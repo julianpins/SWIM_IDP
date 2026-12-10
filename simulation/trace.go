@@ -94,7 +94,7 @@ func timerDetail(t protocol.Timer) string {
 
 func faultDetail(f Fault) string {
 	switch f.Kind {
-	case Crash, Restart:
+	case Crash, Restart, Leave:
 		return fmt.Sprintf("%s %s", f.Kind, f.Node)
 	case Partition:
 		return fmt.Sprintf("%s %v", f.Kind, f.Groups)
