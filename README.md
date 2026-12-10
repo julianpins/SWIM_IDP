@@ -6,7 +6,7 @@ Protocol semantics and project decisions: [docs/protocol/protocol-specification.
 
 ## Status
 
-`protocol/` implements SWIM+Inf.+Susp.: round-robin probing, indirect probing, suspicion, gossip and refutation. `simulation/` runs it deterministically. Join, restart, the real runtime and the SeaweedFS integration are not implemented yet.
+`protocol/` implements SWIM+Inf.+Susp.: round-robin probing, indirect probing, suspicion, gossip and refutation, plus join, rejoin and voluntary leave. `simulation/` runs it deterministically. The real runtime and the SeaweedFS integration are not implemented yet.
 
 ## Build and test
 
@@ -14,7 +14,7 @@ Protocol semantics and project decisions: [docs/protocol/protocol-specification.
 go test ./...
 ```
 
-`TestSweep` runs 100 seeds with random crashes, restarts, partitions, loss and duplication bursts. It checks the safety invariants after every event, and liveness once the faults stop (`simulation/check/`, see "Simulation checks" in the spec). A failure prints the seed, the faults and the membership changes; seeds that hit a known baseline limitation are logged (`-v`).
+`TestSweep` runs 100 seeds with random crashes, restarts, leaves, partitions, loss and duplication bursts. It checks the safety invariants after every event, and liveness once the faults stop (`simulation/check/`, see "Simulation checks" in the spec). A failure prints the seed, the faults and the membership changes; seeds that hit a known baseline limitation are logged (`-v`).
 
 ```sh
 go test ./simulation/check -run TestSweep -sweep-seeds 10000   # long run
@@ -24,7 +24,7 @@ go test ./simulation/check -run TestSweep -sweep-seed 42 -v    # one seed
 ## Run a simulation
 
 ```sh
-go run ./cmd/swimsim -nodes 5 -seed 1 -until 30s -crash n3@2s -changes-only
+go run ./cmd/swimsim -nodes 5 -seed 1 -until 30s -crash n3@2s -leave n4@5s -changes-only
 ```
 
 `go run ./cmd/swimsim -help` lists all flags. The defaults are for exploration, not experiments.
