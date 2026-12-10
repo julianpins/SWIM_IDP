@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/julianpins/SWIM_IDP/protocol"
+	"github.com/julianpins/SWIM_IDP/record"
 	"github.com/julianpins/SWIM_IDP/simulation"
 )
 
@@ -77,6 +78,7 @@ func run() error {
 	queue := flag.Int("queue", defaultQueue, "event queue capacity")
 	changesOnly := flag.Bool("changes-only", false, "print only membership changes")
 	jsonOutput := flag.Bool("json", false, "write the run and its trace as JSON (for scripts/trace_animation.py)")
+	recordsOutput := flag.Bool("records", false, "write only membership changes as JSON lines (same format as swimnode)")
 	var crashList, leaveList nodeAtFlag
 	flag.Var(&crashList, "crash", "crash a node at a virtual time, id@time (repeatable)")
 	flag.Var(&leaveList, "leave", "a node leaves voluntarily at a virtual time, id@time (repeatable)")
@@ -129,6 +131,17 @@ func run() error {
 	if *jsonOutput {
 		if err := writeJSON(out, config, *seed, *until, trace); err != nil {
 			return err
+		}
+		return out.Flush()
+	}
+	if *recordsOutput {
+		records := record.NewWriter(out)
+		for _, entry := range trace {
+			for _, c := range entry.Changes {
+				if err := records.Write(record.FromChange(int64(entry.Event.At), entry.Event.Node, c)); err != nil {
+					return err
+				}
+			}
 		}
 		return out.Flush()
 	}
