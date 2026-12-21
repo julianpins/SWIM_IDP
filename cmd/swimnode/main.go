@@ -1,7 +1,10 @@
 // swimnode runs one SWIM member on a real network.
 //
-//	swimnode -bind 10.0.0.1:7946 -initial-group 10.0.0.1:7946,10.0.0.2:7946 -records changes.jsonl
+//	swimnode -bind 10.0.0.1:7946 -initial-group 10.0.0.1:7946,10.0.0.2:7946 -generation 0 -records changes.jsonl
 //	swimnode -bind 10.0.0.3:7946 -join 10.0.0.1:7946
+//
+// Members of the initial group start at generation 0, which must be given explicitly: a restarted process must
+// not reuse it, or its old ID would answer again and the crash would go unnoticed. Restart with -join instead.
 //
 // SIGINT or SIGTERM leaves the group gracefully; a second signal exits at once. Flag defaults are for exploration,
 // not experiments: experiment parameters belong in evaluation/configs/.
@@ -41,6 +44,7 @@ const (
 	defaultMaxStreams    = 16
 	defaultMaxStreamSize = 16 << 20
 	defaultStreamTimeout = 2 * time.Second
+	defaultResolveTTL    = 30 * time.Second
 	defaultLeaveTimeout  = 5 * time.Second
 )
 
@@ -63,8 +67,8 @@ func parse(args []string, now time.Time) (options, error) {
 	var o options
 	fs.StringVar(&o.transport.Bind, "bind", defaultBind, "host:port to listen on (UDP and TCP)")
 	advertise := fs.String("advertise", "", "host:port other members reach this node at (default: -bind)")
-	generation := fs.Uint64("generation", 0, "generation in the node ID (default: start time in ms; 0 with -initial-group)")
-	initialGroup := fs.String("initial-group", "", "comma-separated addresses of the initial group, this node included")
+	generation := fs.Uint64("generation", 0, "generation in the node ID (default: start time in ms)")
+	initialGroup := fs.String("initial-group", "", "comma-separated addresses of the initial group, this node included; needs -generation 0")
 	join := fs.String("join", "", "comma-separated contact addresses to join through")
 	fs.Uint64Var(&o.node.Seed, "seed", 0, "random seed (default: random, logged)")
 	fs.StringVar(&o.records, "records", "", "write membership changes as JSON lines to this file (- for stdout)")
@@ -80,7 +84,8 @@ func parse(args []string, now time.Time) (options, error) {
 	fs.IntVar(&o.transport.QueueSize, "queue", defaultQueue, "received packets waiting for the node")
 	fs.IntVar(&o.transport.MaxStreams, "max-streams", defaultMaxStreams, "concurrent outgoing TCP sends")
 	fs.IntVar(&o.transport.MaxStreamSize, "max-stream-size", defaultMaxStreamSize, "largest message over TCP, bytes")
-	fs.DurationVar(&o.transport.Timeout, "stream-timeout", defaultStreamTimeout, "timeout of one TCP send or receive")
+	fs.DurationVar(&o.transport.Timeout, "stream-timeout", defaultStreamTimeout, "timeout of one TCP send or receive, or one DNS lookup")
+	fs.DurationVar(&o.transport.ResolveTTL, "resolve-ttl", defaultResolveTTL, "how long a resolved DNS name is used")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -103,11 +108,12 @@ func parse(args []string, now time.Time) (options, error) {
 	o.node.Contacts = list(*join)
 	generationSet := false
 	fs.Visit(func(f *flag.Flag) { generationSet = generationSet || f.Name == "generation" })
-	switch {
-	case generationSet:
+	o.node.Generation = uint64(now.UnixMilli())
+	if generationSet {
 		o.node.Generation = *generation
-	case len(o.node.InitialGroup) == 0:
-		o.node.Generation = uint64(now.UnixMilli())
+	}
+	if len(o.node.InitialGroup) > 0 && (!generationSet || o.node.Generation != 0) {
+		return options{}, errors.New("-initial-group needs -generation 0; restart a member with -join")
 	}
 	return o, nil
 }

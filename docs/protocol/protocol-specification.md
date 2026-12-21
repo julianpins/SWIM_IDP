@@ -188,7 +188,9 @@ Known limitations of the baseline, found by the sweep:
 - **Authentication** is deferred (see Open decisions).
 - **Node IDs carry the address.** A runtime ID is `host:port#generation`, e.g. `10.0.0.5:7946#1733840000123`. The runtime parses the address out of the ID, so every member learned through gossip is reachable without a lookup table, and the protocol stays unaware of addresses.
   - `host:port` is the address the node advertises, which may differ from the one it binds (NAT, containers). The host may be a DNS name.
-  - The generation distinguishes processes at the same address: a restart takes the process start time in milliseconds, a rejoin the previous generation + 1. This is the simulator's `<base>#<k>` with the address as the base.
+  - The generation distinguishes processes at the same address: a restart takes the process start time in milliseconds, a rejoin the previous generation + 1. Members of the initial group start at generation 0; `swimnode` requires it explicitly (`-generation 0`), because a restart that reused it would revive the old ID and hide the crash.
+  - Only senders with a generation are accepted: a plain `host:port` names an address (a contact), not a process.
+  - A DNS name in an address is looked up in the background and cached for `ResolveTTL`, so the event loop never waits for DNS. Until the first result, sends to it fail like lost packets. This is the simulator's `<base>#<k>` with the address as the base.
   - A contact is given as a plain `host:port`. A JoinReq goes to whatever process runs there, as in the simulator.
   - Alternatives: an address book in the environment works only for static clusters (a host missing from a node's book stays unreachable there), and with DNS names it is a special case of this scheme. Gossiping the address in updates (memberlist, Serf) supports fully dynamic membership but puts network addressing into the protocol's updates; it can be added later behind the runtime's address resolution.
 

@@ -104,7 +104,7 @@ func TestCrashAndLeaveOnLoopback(t *testing.T) {
 	for range n {
 		memberCtx, cancelMember := context.WithCancel(ctx)
 		tr, err := transport.Listen(memberCtx, transport.Config{Bind: "127.0.0.1:0", QueueSize: 256,
-			MaxStreamSize: 1 << 20, MaxStreams: 4, Timeout: time.Second})
+			MaxStreamSize: 1 << 20, MaxStreams: 4, Timeout: time.Second, ResolveTTL: time.Minute})
 		if err != nil {
 			t.Fatal(err)
 		}

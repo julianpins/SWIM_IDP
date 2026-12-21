@@ -15,7 +15,8 @@ import (
 )
 
 func testConfig() Config {
-	return Config{Bind: "127.0.0.1:0", QueueSize: 64, MaxStreamSize: 1 << 20, MaxStreams: 4, Timeout: time.Second}
+	return Config{Bind: "127.0.0.1:0", QueueSize: 64, MaxStreamSize: 1 << 20, MaxStreams: 4, Timeout: time.Second,
+		ResolveTTL: time.Minute}
 }
 
 func listen(t *testing.T, cfg Config) *Transport {
@@ -45,6 +46,7 @@ func TestConfigValidate(t *testing.T) {
 		"streams":     func(c *Config) { c.MaxStreams = 0 },
 		"timeout":     func(c *Config) { c.Timeout = 0 },
 		"stream size": func(c *Config) { c.MaxStreamSize = wire.MaxDatagramSize },
+		"resolve TTL": func(c *Config) { c.ResolveTTL = 0 },
 	}
 	for name, mutate := range invalid {
 		c := testConfig()
@@ -53,8 +55,9 @@ func TestConfigValidate(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
-	if _, err := Listen(context.Background(), Config{Bind: "nonsense", QueueSize: 1, MaxStreamSize: 1 << 20,
-		MaxStreams: 1, Timeout: time.Second}); err == nil {
+	bad := testConfig()
+	bad.Bind = "nonsense"
+	if _, err := Listen(context.Background(), bad); err == nil {
 		t.Error("bad Bind accepted")
 	}
 }
@@ -215,5 +218,31 @@ func TestNodesOverUDP(t *testing.T) {
 	cancel()
 	for range 3 {
 		<-results
+	}
+}
+
+// a DNS name is looked up in the background: sends fail like lost packets until the first result, then succeed.
+func TestSendToDNSName(t *testing.T) {
+	a, b := listen(t, testConfig()), listen(t, testConfig())
+	_, port, err := net.SplitHostPort(b.Address())
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := net.JoinHostPort("localhost", port)
+	if err := a.Send(name, []byte{1}); err == nil {
+		t.Fatal("first send to an unresolved name succeeded without waiting for DNS")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for a.Send(name, []byte{2}) != nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("localhost never resolved: %+v", a.Stats())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := receive(t, b); !bytes.Equal(got.Data, []byte{2}) {
+		t.Errorf("received %v, want [2]", got.Data)
+	}
+	if s := a.Stats(); s.Unresolved == 0 || s.ResolveErrors != 0 {
+		t.Errorf("stats %+v, want unresolved sends and no lookup errors", s)
 	}
 }

@@ -212,7 +212,8 @@ func TestDropsMalformedSelfAndAddresslessSenders(t *testing.T) {
 	a.receive(c.now, Packet{Data: []byte{1, 2, 3}})
 	a.receive(c.now, Packet{Data: packet(a.id)})
 	a.receive(c.now, Packet{Data: packet("no-address")})
-	if a.stats != (Stats{Malformed: 1, Rejected: 2}) {
+	a.receive(c.now, Packet{Data: packet("b:1")}) // an address, not a process: only contacts look like this
+	if a.stats != (Stats{Malformed: 1, Rejected: 3}) {
 		t.Errorf("stats %+v", a.stats)
 	}
 	if len(c.queues["a:1"].sent) != 0 {
@@ -343,5 +344,27 @@ func TestRunJoinLeaveAndCancel(t *testing.T) {
 	}
 	if _, _, err := b.Members(ctx); err == nil {
 		t.Error("Members after Run ended: no error")
+	}
+}
+
+type closedTransport struct{ packets chan Packet }
+
+func (c closedTransport) Send(string, []byte) error { return nil }
+func (c closedTransport) Packets() <-chan Packet    { return c.packets }
+
+// a transport closes its packets when the shared ctx ends; Run reports the cancellation, not the closed transport.
+func TestRunReportsCancellationWhenTransportClosesWithIt(t *testing.T) {
+	for range 20 {
+		packets := make(chan Packet)
+		close(packets)
+		n, err := New(Config{Address: "a:1", Protocol: protocolConfig(time.Second)}, closedTransport{packets})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := n.Run(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Run = %v, want context.Canceled", err)
+		}
 	}
 }

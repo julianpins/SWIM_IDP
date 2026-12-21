@@ -17,7 +17,8 @@ func TestParse(t *testing.T) {
 		t.Errorf("joining node: %+v", o.node)
 	}
 
-	o, err = parse([]string{"-bind", "0.0.0.0:7946", "-advertise", "vs1:7946", "-initial-group", "vs1:7946,vs2:7946"}, now)
+	o, err = parse([]string{"-bind", "0.0.0.0:7946", "-advertise", "vs1:7946", "-initial-group", "vs1:7946,vs2:7946",
+		"-generation", "0"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,6 +39,8 @@ func TestParseRejects(t *testing.T) {
 		{"-bind", "nonsense"},
 		{"extra"},
 		{"-unknown"},
+		{"-initial-group", "127.0.0.1:7946"}, // a restart with the same flags would reuse generation 0
+		{"-initial-group", "127.0.0.1:7946", "-generation", "3"},
 	} {
 		if _, err := parse(args, time.Now()); err == nil {
 			t.Errorf("%q accepted", args)

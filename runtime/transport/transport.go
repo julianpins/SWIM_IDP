@@ -23,12 +23,13 @@ type Config struct {
 	QueueSize     int           // received packets waiting for the node; more are dropped
 	MaxStreamSize int           // largest message over TCP, in bytes
 	MaxStreams    int           // concurrent outgoing TCP sends; more are refused
-	Timeout       time.Duration // for one TCP send or receive
+	Timeout       time.Duration // for one TCP send or receive, or one DNS lookup
+	ResolveTTL    time.Duration // how long a DNS name's address is used before it is looked up again
 }
 
 func (c Config) Validate() error {
-	if c.QueueSize <= 0 || c.MaxStreams <= 0 || c.Timeout <= 0 {
-		return errors.New("transport: QueueSize, MaxStreams and Timeout must be positive")
+	if c.QueueSize <= 0 || c.MaxStreams <= 0 || c.Timeout <= 0 || c.ResolveTTL <= 0 {
+		return errors.New("transport: QueueSize, MaxStreams, Timeout and ResolveTTL must be positive")
 	}
 	if c.MaxStreamSize <= wire.MaxDatagramSize {
 		return fmt.Errorf("transport: MaxStreamSize must exceed %d", wire.MaxDatagramSize)
@@ -41,6 +42,9 @@ type Stats struct {
 	StreamsFull   uint64 // large sends refused because MaxStreams were in flight
 	StreamErrors  uint64 // failed TCP sends or receives
 	StreamPackets uint64 // packets received over TCP
+	ResolveErrors uint64 // failed DNS lookups
+	Unresolved    uint64 // sends dropped because a DNS name had no address yet
+	ListenErrors  uint64 // receive or accept errors other than closing
 }
 
 type Transport struct {
@@ -54,9 +58,10 @@ type Transport struct {
 	wg       sync.WaitGroup
 	mu       sync.Mutex
 	incoming map[net.Conn]bool
+	names    map[string]*resolution
 	closed   bool
 
-	queueFull, streamsFull, streamErrors, streamPackets atomic.Uint64
+	queueFull, streamsFull, streamErrors, streamPackets, resolveErrors, unresolved, listenErrors atomic.Uint64
 }
 
 // listens until ctx ends or Close is called; then Packets is closed.
@@ -73,7 +78,7 @@ func Listen(ctx context.Context, cfg Config) (*Transport, error) {
 		return nil, err
 	}
 	t := &Transport{cfg: cfg, udp: udp, tcp: tcp, packets: make(chan node.Packet, cfg.QueueSize),
-		streams: make(chan struct{}, cfg.MaxStreams), incoming: make(map[net.Conn]bool)}
+		streams: make(chan struct{}, cfg.MaxStreams), incoming: make(map[net.Conn]bool), names: make(map[string]*resolution)}
 	t.ctx, t.cancel = context.WithCancel(ctx)
 	t.wg.Add(2)
 	go t.readUDP()
@@ -116,7 +121,8 @@ func (t *Transport) Packets() <-chan node.Packet { return t.packets }
 
 func (t *Transport) Stats() Stats {
 	return Stats{QueueFull: t.queueFull.Load(), StreamsFull: t.streamsFull.Load(),
-		StreamErrors: t.streamErrors.Load(), StreamPackets: t.streamPackets.Load()}
+		StreamErrors: t.streamErrors.Load(), StreamPackets: t.streamPackets.Load(),
+		ResolveErrors: t.resolveErrors.Load(), Unresolved: t.unresolved.Load(), ListenErrors: t.listenErrors.Load()}
 }
 
 // sends packet to address without blocking on the network; packet is not kept.
@@ -152,11 +158,12 @@ func (t *Transport) sendUDP(address string, packet []byte) error {
 		_, err := t.udp.WriteToUDPAddrPort(packet, addrPort)
 		return err
 	}
-	addr, err := net.ResolveUDPAddr("udp", address) // a DNS name
+	addrPort, err := t.resolve(address) // a DNS name
 	if err != nil {
+		t.unresolved.Add(1)
 		return err
 	}
-	_, err = t.udp.WriteToUDP(packet, addr)
+	_, err = t.udp.WriteToUDPAddrPort(packet, addrPort)
 	return err
 }
 
@@ -184,8 +191,12 @@ func (t *Transport) readUDP() {
 	buf := make([]byte, 64<<10) // any datagram; the decoder rejects what is not a message
 	for {
 		n, from, err := t.udp.ReadFromUDPAddrPort(buf)
+		if errors.Is(err, net.ErrClosed) {
+			return
+		}
 		if err != nil {
-			return // closed
+			t.pauseAfter(err)
+			continue
 		}
 		t.deliver(node.Packet{Data: append([]byte(nil), buf[:n]...), From: from.String()})
 	}
@@ -195,8 +206,12 @@ func (t *Transport) acceptTCP() {
 	defer t.wg.Done()
 	for {
 		conn, err := t.tcp.Accept()
+		if errors.Is(err, net.ErrClosed) {
+			return
+		}
 		if err != nil {
-			return // closed
+			t.pauseAfter(err) // e.g. too many open files: retry instead of losing every later stream
+			continue
 		}
 		t.mu.Lock()
 		if t.closed {
@@ -237,6 +252,15 @@ func (t *Transport) readTCP(conn net.Conn) {
 	}
 	t.streamPackets.Add(1)
 	t.deliver(node.Packet{Data: packet, From: conn.RemoteAddr().String()})
+}
+
+// counts a receive or accept error and waits briefly, so a persistent error does not spin.
+func (t *Transport) pauseAfter(error) {
+	t.listenErrors.Add(1)
+	select {
+	case <-time.After(50 * time.Millisecond):
+	case <-t.ctx.Done():
+	}
 }
 
 // never blocks: a full queue drops the packet, like a full socket buffer.

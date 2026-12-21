@@ -26,12 +26,12 @@ go test ./simulation/check -run TestSweep -sweep-seed 42 -v    # one seed
 ## Run real nodes
 
 ```sh
-go run ./cmd/swimnode -bind 127.0.0.1:7001 -initial-group 127.0.0.1:7001,127.0.0.1:7002 -records n1.jsonl
-go run ./cmd/swimnode -bind 127.0.0.1:7002 -initial-group 127.0.0.1:7001,127.0.0.1:7002 -records n2.jsonl
+go run ./cmd/swimnode -bind 127.0.0.1:7001 -initial-group 127.0.0.1:7001,127.0.0.1:7002 -generation 0 -records n1.jsonl
+go run ./cmd/swimnode -bind 127.0.0.1:7002 -initial-group 127.0.0.1:7001,127.0.0.1:7002 -generation 0 -records n2.jsonl
 go run ./cmd/swimnode -bind 127.0.0.1:7003 -join 127.0.0.1:7001
 ```
 
-Node IDs are `host:port#generation`. Ctrl-C leaves the group gracefully; a second Ctrl-C or `kill -9` is a crash. `-records` writes membership changes as JSON lines, in the same format as `swimsim -records`.
+Node IDs are `host:port#generation`. Members of the initial group start at generation 0, which must be given explicitly; restart a crashed member with `-join`, never with `-initial-group`, or its old ID would answer again and the crash would go unnoticed. Ctrl-C leaves the group gracefully; a second Ctrl-C or `kill -9` is a crash. `-records` writes membership changes as JSON lines, in the same format as `swimsim -records`.
 
 ## Run a simulation
 

@@ -28,6 +28,12 @@ func Address(id protocol.NodeID) (string, error) {
 	return address, nil
 }
 
+// whether id names a process (host:port#generation), not just an address as contacts do.
+func isProcessID(id protocol.NodeID) bool {
+	_, err := Address(id)
+	return err == nil && strings.Contains(string(id), "#")
+}
+
 func checkAddress(address string) error {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {

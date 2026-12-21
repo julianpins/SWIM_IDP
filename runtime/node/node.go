@@ -63,7 +63,7 @@ func (c Config) Validate() error {
 // counters for packets the node could not use; experiments report them.
 type Stats struct {
 	Malformed  uint64 // undecodable packets
-	Rejected   uint64 // packets claiming our own ID or an ID without an address
+	Rejected   uint64 // packets claiming our own ID, or a sender ID that is not host:port#generation
 	SendErrors uint64
 	Oversize   uint64 // messages above wire.MaxDatagramSize, sent over a stream connection
 }
@@ -146,7 +146,7 @@ func (n *Node) receive(now time.Time, p Packet) {
 		n.stats.Malformed++
 		return
 	}
-	if _, err := Address(from); err != nil || from == n.id {
+	if !isProcessID(from) || from == n.id {
 		n.stats.Rejected++
 		return
 	}
@@ -234,6 +234,9 @@ func (n *Node) Run(ctx context.Context) error {
 		select {
 		case p, ok := <-n.transport.Packets():
 			if !ok {
+				if ctx.Err() != nil {
+					return ctx.Err() // the transport closed because ctx ended
+				}
 				return errors.New("node: transport closed")
 			}
 			n.receive(time.Now(), p)
