@@ -1,0 +1,4 @@
+[submodule "seaweedfs/upstream"]
+	path = seaweedfs/upstream
+	url = https://github.com/seaweedfs/seaweedfs.git
+	shallow = true

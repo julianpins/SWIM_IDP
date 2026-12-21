@@ -8,6 +8,16 @@ Protocol semantics and project decisions: [docs/protocol/protocol-specification.
 
 `protocol/` implements SWIM+Inf.+Susp.: round-robin probing, indirect probing, suspicion, gossip and refutation, plus join, rejoin and voluntary leave. `simulation/` runs it deterministically, and `runtime/` runs it on a real network (UDP, with TCP for large messages). The SeaweedFS integration is not implemented yet.
 
+## SeaweedFS
+
+SeaweedFS 4.57 is pinned as a git submodule in `seaweedfs/upstream/` (commit `7ccf7ed`). It is never edited in place. Fetch it with:
+
+```sh
+git submodule update --init --depth 1 seaweedfs/upstream
+```
+
+It is a separate Go module, so `go test ./...` in this repository does not build it.
+
 ## Build and test
 
 ```sh
